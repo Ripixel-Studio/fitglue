@@ -401,6 +401,16 @@ destinations:
 			// fault: the user must reconnect the integration. Log at Warn so it does not flood
 			// Sentry as a code error — genuine faults still log at Error. Either way the
 			// destination is recorded FAILED below, which is what surfaces it to the user.
+			// The activity is gone on the destination (HTTP 404 on the pre-update GET: it was
+			// deleted there after FitGlue ingested or uploaded it). Nothing to update and
+			// nothing to retry: record SKIPPED and log at Warn, not as a code fault.
+			if isDestinationActivityGone(uploadErr) {
+				e.logger.Warn(ctx, "Destination skipped: activity no longer exists there", "destination", destEnum.String(), "error", uploadErr)
+				if pipelineRunId != "" {
+					destination.UpdateStatus(ctx, e.db, payload.UserId, pipelineRunId, destEnum, pbpipeline.DestinationStatus_DESTINATION_STATUS_SKIPPED, externalId, uploadErr.Error(), e.logger, nonBlockingPendingIDs)
+				}
+				continue
+			}
 			if isDestinationAuthFailure(uploadErr) {
 				e.logger.Warn(ctx, "Destination upload failed: credential needs reconnection", "destination", destEnum.String(), "error", uploadErr)
 			} else {
@@ -535,6 +545,14 @@ func existingExternalID(
 // or server-side fault. It matches both structured FitGlueError auth codes and raw HTTP 401/403
 // responses, since destination APIs surface an invalidated OAuth token / API key as 401 or 403
 // (uploaders return these as *httputil.HTTPError via httputil.WrapResponseError).
+// isDestinationActivityGone reports whether an uploader found the activity it was
+// asked to update deleted on the destination (a typed ACTIVITY_NOT_FOUND, see
+// httputil.CheckExistingActivity).
+func isDestinationActivityGone(err error) bool {
+	var fgErr *fitglueerrors.FitGlueError
+	return errors.As(err, &fgErr) && fgErr.Code == fitglueerrors.CodeActivityNotFound
+}
+
 func isDestinationAuthFailure(err error) bool {
 	var fgErr *fitglueerrors.FitGlueError
 	if errors.As(err, &fgErr) {

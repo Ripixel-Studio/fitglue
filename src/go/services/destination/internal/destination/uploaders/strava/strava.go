@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -278,9 +277,8 @@ func (u *Uploader) Update(ctx context.Context, payload *pbevents.ActivityPayload
 	}
 	defer getResp.Body.Close()
 
-	if getResp.StatusCode != http.StatusOK {
-		bodyBytes, _ := io.ReadAll(getResp.Body)
-		return fmt.Errorf("GET activity failed: status %d, body: %s", getResp.StatusCode, string(bodyBytes))
+	if err := httputil.CheckExistingActivity(getResp, "Strava", stravaIDStr); err != nil {
+		return err
 	}
 
 	var existingActivity struct {

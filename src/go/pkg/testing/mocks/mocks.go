@@ -54,7 +54,8 @@ type MockDatabase struct {
 	GetDestinationOutcomesFunc func(ctx context.Context, userId string, pipelineRunId string) ([]*pbpipeline.DestinationOutcome, error)
 
 	// Override to return a specific pipeline run (e.g. to exercise the cancellation guard).
-	GetPipelineRunFunc func(ctx context.Context, userId string, id string) (*pbpipeline.PipelineRun, error)
+	GetPipelineRunFunc        func(ctx context.Context, userId string, id string) (*pbpipeline.PipelineRun, error)
+	SetDestinationOutcomeFunc func(ctx context.Context, userId string, pipelineRunId string, outcome *pbpipeline.DestinationOutcome) error
 }
 
 func (m *MockDatabase) SetExecution(ctx context.Context, record *pbpipeline.ExecutionRecord) error {
@@ -323,6 +324,9 @@ func (m *MockDatabase) UpdatePipelineRun(ctx context.Context, userId string, id 
 // --- Destination Outcomes (subcollection of Pipeline Runs) ---
 
 func (m *MockDatabase) SetDestinationOutcome(ctx context.Context, userId string, pipelineRunId string, outcome *pbpipeline.DestinationOutcome) error {
+	if m.SetDestinationOutcomeFunc != nil {
+		return m.SetDestinationOutcomeFunc(ctx, userId, pipelineRunId, outcome)
+	}
 	// No-op for tests by default
 	return nil
 }

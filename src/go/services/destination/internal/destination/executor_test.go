@@ -3,6 +3,7 @@ package destination
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -536,6 +537,56 @@ func TestUploadExecutor_AuthFailure_LogsAtWarn(t *testing.T) {
 	// Plain unclassified error → Error-level, no reconnect warn.
 	if w, e := run(t, fmt.Errorf("upstream boom")); w != 0 || e != 1 {
 		t.Errorf("plain error: expected 0 reconnect warns and 1 error, got %d/%d", w, e)
+	}
+}
+
+// SERVER-11 (3 Dec 2026): a duplicate deleted on Strava while its run sat paused was
+// resumed later; the Strava update's GET answered 404. That is the activity being gone,
+// not a fault: the destination is SKIPPED and logged at Warn, never Error (Sentry).
+func TestUploadExecutor_DeletedDestinationActivity_SkippedAtWarn(t *testing.T) {
+	registry := NewRegistry()
+	gone := httputil.CheckExistingActivity(&http.Response{
+		StatusCode: http.StatusNotFound,
+		Body:       io.NopCloser(strings.NewReader(`{"message":"Record Not Found","errors":[]}`)),
+	}, "Strava", "21212850461")
+	registry.Register(pbplugin.DestinationType_DESTINATION_STRAVA, &mockUploader{name: "strava", err: gone})
+
+	userClient := &mockUserServiceClient{
+		GetProfileFunc: func(ctx context.Context, in *userpb.GetProfileRequest, opts ...grpc.CallOption) (*pbuser.UserProfile, error) {
+			return &pbuser.UserProfile{UserId: in.UserId}, nil
+		},
+	}
+	var outcomes []*pbpipeline.DestinationOutcome
+	db := &mocks.MockDatabase{
+		SetDestinationOutcomeFunc: func(ctx context.Context, userId, runID string, o *pbpipeline.DestinationOutcome) error {
+			outcomes = append(outcomes, o)
+			return nil
+		},
+	}
+	rec := &levelRecordingLogger{Logger: infra.NewLogger()}
+	executor := NewUploadExecutor(registry, userClient, &mockActivityServiceClient{}, db, nil, rec)
+
+	runID := "run-1"
+	payload := &pbevents.EnrichedActivityEvent{
+		UserId:              "user-1",
+		ActivityId:          "act-1",
+		PipelineExecutionId: &runID,
+		Destinations:        []pbplugin.DestinationType{pbplugin.DestinationType_DESTINATION_STRAVA},
+		ActivityData:        &pbactivity.StandardizedActivity{ExternalId: "21212850461"},
+	}
+	payloadBytes, err := protojson.Marshal(payload)
+	assert.NoError(t, err)
+	ce := event.New()
+	ce.SetID("test-id")
+	ce.SetType("com.fitglue.event.enriched")
+	ce.SetSource("test")
+	ce.SetData("application/json", payloadBytes)
+	assert.NoError(t, executor.Process(context.Background(), &ce))
+
+	assert.Equal(t, 0, rec.errorCount("Destination uploader failed"), "a deleted activity must not reach Sentry")
+	assert.Equal(t, 1, rec.warnCount("activity no longer exists"))
+	if assert.Len(t, outcomes, 1) {
+		assert.Equal(t, pbpipeline.DestinationStatus_DESTINATION_STATUS_SKIPPED, outcomes[0].Status)
 	}
 }
 
