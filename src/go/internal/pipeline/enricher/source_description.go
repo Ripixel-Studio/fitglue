@@ -4,8 +4,8 @@ package enricher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,6 +13,8 @@ import (
 
 	"github.com/fitglue/server/src/go/internal/infra"
 	"github.com/fitglue/server/src/go/pkg/bootstrap"
+	fitglueerrors "github.com/fitglue/server/src/go/pkg/errors"
+	httputil "github.com/fitglue/server/src/go/pkg/infrastructure/http"
 	"github.com/fitglue/server/src/go/pkg/infrastructure/oauth"
 	pbactivity "github.com/fitglue/server/src/go/pkg/types/pb/models/activity"
 	pbevents "github.com/fitglue/server/src/go/pkg/types/pb/models/events"
@@ -47,46 +49,56 @@ const sourceRefreshTimeout = 10 * time.Second
 //     it also covers other pipelines and earlier runs of the same activity,
 //   - a repost (Magic Action) — those replay the stored clean payload by design.
 //
-// Fails open: a fetch error is logged and the run continues with what it had.
+// Fails open: a fetch error is logged and the run continues with what it had — except
+// a 404, which means the activity was deleted on Strava after ingest (SERVER-11: a
+// duplicate deleted while its run sat paused, then resumed). That returns gone=true and
+// the caller ends the run before anything reaches a destination.
 //
-// Returns whether FitGlue had already written to the source activity, and whether the
-// question applied at all (false for non-Strava sources).
-func (o *Orchestrator) refreshSourceDescription(ctx context.Context, logger *slog.Logger, payload *pbevents.ActivityPayload, pipelineExecutionID string, existingRun *pbpipeline.PipelineRun) (written bool, applies bool) {
+// Returns whether FitGlue had already written to the source activity, whether the
+// question applied at all (false for non-Strava sources), and whether the source
+// activity no longer exists.
+func (o *Orchestrator) refreshSourceDescription(ctx context.Context, logger *slog.Logger, payload *pbevents.ActivityPayload, pipelineExecutionID string, existingRun *pbpipeline.PipelineRun) (written bool, applies bool, gone bool) {
 	if payload.Source != pbactivity.ActivitySource_SOURCE_STRAVA || payload.StandardizedActivity == nil {
-		return false, false
+		return false, false, false
 	}
 	externalID := payload.StandardizedActivity.GetExternalId()
 	if externalID == "" {
-		return false, false
+		return false, false, false
 	}
 
 	written = payload.IsRepost || o.fitglueWroteStrava(ctx, logger, payload.UserId, pipelineExecutionID, externalID, existingRun)
 	if written {
 		logger.Info("Source description refresh skipped: FitGlue has already written to this Strava activity",
 			"strava_id", externalID, "is_repost", payload.IsRepost)
-		return true, true
+		return true, true, false
 	}
 	if o.fetchSourceDescription == nil || payload.GetMetadata()["backfill_verbatim_description"] == "true" {
-		return false, true
+		return false, true, false
 	}
 
 	fetchCtx, cancel := context.WithTimeout(ctx, sourceRefreshTimeout)
 	defer cancel()
 	current, err := o.fetchSourceDescription(fetchCtx, payload.UserId, payload.Source, externalID)
 	if err != nil {
+		var fgErr *fitglueerrors.FitGlueError
+		if errors.As(err, &fgErr) && fgErr.Code == fitglueerrors.CodeActivityNotFound {
+			logger.Warn("Source activity no longer exists on Strava (deleted after ingest)",
+				"strava_id", externalID, "error", err)
+			return false, true, true
+		}
 		logger.Warn("Source description refresh failed, continuing with the ingested description",
 			"strava_id", externalID, "error", err)
-		return false, true
+		return false, true, false
 	}
 	if strings.TrimSpace(current) == "" || current == payload.StandardizedActivity.Description {
-		return false, true
+		return false, true, false
 	}
 	logger.Info("Source description refreshed from Strava",
 		"strava_id", externalID,
 		"ingested_len", len(payload.StandardizedActivity.Description),
 		"current_len", len(current))
 	payload.StandardizedActivity.Description = current
-	return false, true
+	return false, true, false
 }
 
 // fitglueWroteStrava reports whether FitGlue has written (or attempted to write) to the
@@ -147,9 +159,8 @@ func fetchStravaDescription(ctx context.Context, client *http.Client, base, acti
 		return "", err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("GET activity: status %d: %s", resp.StatusCode, string(body))
+	if err := httputil.CheckExistingActivity(resp, "Strava", activityID); err != nil {
+		return "", err
 	}
 	var act struct {
 		Description *string `json:"description"`

@@ -13,6 +13,7 @@ import (
 	"github.com/fitglue/server/src/go/internal/pipeline/enricher/providers"
 	"github.com/fitglue/server/src/go/pkg/description"
 	"github.com/fitglue/server/src/go/pkg/domain/user"
+	fitglueerrors "github.com/fitglue/server/src/go/pkg/errors"
 	pbactivity "github.com/fitglue/server/src/go/pkg/types/pb/models/activity"
 	pbevents "github.com/fitglue/server/src/go/pkg/types/pb/models/events"
 	pbpipeline "github.com/fitglue/server/src/go/pkg/types/pb/models/pipeline"
@@ -136,7 +137,10 @@ func TestRefreshSourceDescription_Guard(t *testing.T) {
 			if tc.source != pbactivity.ActivitySource_SOURCE_UNSPECIFIED {
 				p.Source = tc.source
 			}
-			written, applies := o.refreshSourceDescription(context.Background(), slog.Default(), p, "exec-1", tc.run)
+			written, applies, gone := o.refreshSourceDescription(context.Background(), slog.Default(), p, "exec-1", tc.run)
+			if gone {
+				t.Errorf("gone = true, want false")
+			}
 			if written != tc.wantWritten || applies != tc.wantApplies {
 				t.Errorf("written,applies = %v,%v want %v,%v", written, applies, tc.wantWritten, tc.wantApplies)
 			}
@@ -234,7 +238,64 @@ func TestFetchStravaDescription(t *testing.T) {
 	if d, err := fetchStravaDescription(ctx, srv.Client(), srv.URL, "2"); err != nil || d != "" {
 		t.Errorf("2: %q, %v", d, err)
 	}
-	if _, err := fetchStravaDescription(ctx, srv.Client(), srv.URL, "3"); err == nil {
-		t.Error("3: expected an error on 404")
+	_, err := fetchStravaDescription(ctx, srv.Client(), srv.URL, "3")
+	var fgErr *fitglueerrors.FitGlueError
+	if !errors.As(err, &fgErr) || fgErr.Code != fitglueerrors.CodeActivityNotFound {
+		t.Errorf("3: a 404 should be a typed ACTIVITY_NOT_FOUND, got %v", err)
+	}
+}
+
+// SERVER-11 (3 Dec 2026): a duplicate Strava activity was deleted while its run sat
+// paused; the resume reached every destination (a second showcase, a second Hevy
+// workout) and a 404 on the Strava update. A 404 from the source refresh now ends the
+// run as SKIPPED before any enricher runs or any event is published.
+func TestProcess_SourceDeletedOnStrava_SkipsRun(t *testing.T) {
+	var statuses []int32
+	mockDB := &MockDatabase{
+		GetUserFunc: func(_ context.Context, id string) (*user.Record, error) {
+			return &user.Record{UserProfile: &pbuser.UserProfile{UserId: id}}, nil
+		},
+		GetUserPipelinesFunc: func(context.Context, string) ([]*pbpipeline.PipelineConfig, error) {
+			return []*pbpipeline.PipelineConfig{{
+				Id:           "pipeline-run",
+				Source:       "SOURCE_STRAVA",
+				Destinations: []pbplugin.DestinationType{pbplugin.DestinationType_DESTINATION_STRAVA, pbplugin.DestinationType_DESTINATION_SHOWCASE},
+				Enrichers:    []*pbpipeline.EnricherConfig{{ProviderType: pbplugin.EnricherProviderType_ENRICHER_PROVIDER_MOCK}},
+			}}, nil
+		},
+		UpdatePipelineRunFunc: func(_ context.Context, _, _ string, data map[string]interface{}) error {
+			if st, ok := data["status"].(int32); ok {
+				statuses = append(statuses, st)
+			}
+			return nil
+		},
+	}
+	o := NewOrchestrator(mockDB, &MockBlobStore{}, "test-bucket")
+	f := &fetchRecorder{err: fitglueerrors.ErrActivityNotFound.WithMessage("Strava activity 21212850461 no longer exists")}
+	o.fetchSourceDescription = f.fetch
+	enriched := false
+	o.Register(&MockProvider{
+		NameFunc: func() string { return "mock-enricher" },
+		EnrichFunc: func(context.Context, *slog.Logger, *pbactivity.StandardizedActivity, *user.Record, map[string]string, bool) (*providers.EnrichmentResult, error) {
+			enriched = true
+			return &providers.EnrichmentResult{}, nil
+		},
+	})
+
+	res, err := o.Process(context.Background(), slog.Default(), stravaPayload(""), "parent", "exec-1", false)
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if len(res.Events) != 0 {
+		t.Errorf("events = %d, want 0: a deleted activity must reach no destination", len(res.Events))
+	}
+	if res.Status != pbpipeline.ExecutionStatus_STATUS_SKIPPED {
+		t.Errorf("status = %v, want SKIPPED", res.Status)
+	}
+	if enriched {
+		t.Error("enrichers ran for a deleted activity")
+	}
+	if len(statuses) == 0 || statuses[len(statuses)-1] != int32(pbpipeline.PipelineRunStatus_PIPELINE_RUN_STATUS_SKIPPED) {
+		t.Errorf("pipeline run statuses = %v, want last SKIPPED", statuses)
 	}
 }

@@ -38,6 +38,7 @@ type MockDatabase struct {
 	// Optional hooks for the source-description refresh guard (nil → no records).
 	GetUploadedActivityFunc    func(ctx context.Context, userId string, destination pbplugin.DestinationType, destinationId string) (*pbactivity.UploadedActivityRecord, error)
 	GetDestinationOutcomesFunc func(ctx context.Context, userId string, pipelineRunId string) ([]*pbpipeline.DestinationOutcome, error)
+	UpdatePipelineRunFunc      func(ctx context.Context, userId string, id string, data map[string]interface{}) error
 }
 
 func (m *MockDatabase) GetUser(ctx context.Context, id string) (*user.Record, error) {
@@ -182,6 +183,9 @@ func (m *MockDatabase) GetPipelineRunByActivityId(ctx context.Context, userId st
 	return nil, nil
 }
 func (m *MockDatabase) UpdatePipelineRun(ctx context.Context, userId string, id string, data map[string]interface{}) error {
+	if m.UpdatePipelineRunFunc != nil {
+		return m.UpdatePipelineRunFunc(ctx, userId, id, data)
+	}
 	return nil
 }
 func (m *MockDatabase) SetDestinationOutcome(ctx context.Context, userId string, pipelineRunId string, outcome *pbpipeline.DestinationOutcome) error {

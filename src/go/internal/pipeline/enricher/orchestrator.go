@@ -228,7 +228,21 @@ func (o *Orchestrator) Process(ctx context.Context, logger *slog.Logger, payload
 	// gain its description after FitGlue's ingest read it. Re-read it now — before the
 	// payload is persisted and slot 0 is taken — so the destination's same-source
 	// overwrite carries it instead of erasing it. Runs on lag retries and resumes too.
-	sourceWritten, sourceWriteChecked := o.refreshSourceDescription(ctx, logger, payload, pipelineExecutionID, existingRun)
+	sourceWritten, sourceWriteChecked, sourceGone := o.refreshSourceDescription(ctx, logger, payload, pipelineExecutionID, existingRun)
+	if sourceGone {
+		// Deleted on Strava after ingest (e.g. a duplicate removed while this run sat
+		// paused for input): publishing it would put a ghost on the site, Hevy and a 404
+		// on the Strava update. End the run here.
+		o.updatePipelineRunStatus(ctx, logger, payload.UserId, pipelineExecutionID,
+			pbpipeline.PipelineRunStatus_PIPELINE_RUN_STATUS_SKIPPED,
+			"Source activity was deleted on Strava",
+			nil)
+		return &ProcessResult{
+			Events:             []*pbevents.EnrichedActivityEvent{},
+			ProviderExecutions: nil,
+			Status:             pbpipeline.ExecutionStatus_STATUS_SKIPPED,
+		}, nil
+	}
 
 	// Upload original payload to GCS for Magic Actions (retry/repost) BEFORE any mutations
 	// This ensures the stored payload has the clean original description (Rule E22: Reset-on-Repost)
