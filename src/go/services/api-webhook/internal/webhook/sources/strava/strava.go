@@ -80,10 +80,22 @@ func (p *Provider) ParseEvent(r *http.Request) ([]*webhook.WebhookEvent, error) 
 		return nil, nil
 	}
 
+	// A delete closes what FitGlue still holds open for the activity (see
+	// closeDeletedActivity); it never runs the pipeline.
+	if payload.AspectType == "delete" {
+		return []*webhook.WebhookEvent{{
+			Provider:    p.ID(),
+			ProviderUID: fmt.Sprintf("%d", payload.OwnerID),
+			ActivityID:  fmt.Sprintf("%d", payload.ObjectID),
+			Event:       payload.AspectType,
+			RawPayload:  body,
+		}}, nil
+	}
+
 	// Only a new activity runs the pipeline. Strava's "update" events carry nothing but
 	// title / type / sport_type / private / visibility changes, so re-running the
 	// pipeline on one re-numbers counters and re-raises pending inputs (a bulk rename
-	// once re-ran 21 old activities). Nothing downstream handles "delete" either.
+	// once re-ran 21 old activities).
 	if payload.AspectType != "create" {
 		keys := make([]string, 0, len(payload.Updates))
 		for k := range payload.Updates {
@@ -101,7 +113,7 @@ func (p *Provider) ParseEvent(r *http.Request) ([]*webhook.WebhookEvent, error) 
 		Provider:    p.ID(),
 		ProviderUID: fmt.Sprintf("%d", payload.OwnerID),
 		ActivityID:  fmt.Sprintf("%d", payload.ObjectID),
-		Event:       payload.AspectType, // always "create"
+		Event:       payload.AspectType, // "create"
 		RawPayload:  body,
 	}
 
@@ -109,6 +121,11 @@ func (p *Provider) ParseEvent(r *http.Request) ([]*webhook.WebhookEvent, error) 
 }
 
 func (p *Provider) FetchActivity(ctx context.Context, _ userpb.UserServiceClient, internalUserID string, evt *webhook.WebhookEvent) (*pbevents.ActivityPayload, error) {
+	if evt.Event == "delete" {
+		p.closeDeletedActivity(ctx, internalUserID, evt.ActivityID)
+		return nil, nil
+	}
+
 	// 1. Get a valid (auto-refreshed) token via Firestore
 	token, err := oauth.NewFirestoreTokenSourceFromDB(p.db, internalUserID, "strava").Token(ctx)
 	if err != nil {

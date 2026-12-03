@@ -75,8 +75,9 @@ func TestParseEvent(t *testing.T) {
 	})
 }
 
-// Only "create" runs the pipeline: an update (a rename, a type or privacy change) or a
-// delete returns no event, so the processor acknowledges it and does nothing.
+// Only "create" runs the pipeline: an update (a rename, a type or privacy change) returns
+// no event, so the processor acknowledges it and does nothing. A delete returns an event
+// whose FetchActivity closes what FitGlue holds open and returns no payload.
 func TestParseEvent_OnlyCreateRunsThePipeline(t *testing.T) {
 	provider := strava.NewProvider("secret-token", nil)
 	cases := []struct {
@@ -88,7 +89,7 @@ func TestParseEvent_OnlyCreateRunsThePipeline(t *testing.T) {
 		{"update title", map[string]interface{}{"object_type": "activity", "object_id": 1, "aspect_type": "update", "owner_id": 2, "updates": map[string]interface{}{"title": "Newark parkrun (#13)"}}, 0},
 		{"update type and privacy", map[string]interface{}{"object_type": "activity", "object_id": 1, "aspect_type": "update", "owner_id": 2, "updates": map[string]interface{}{"type": "Run", "sport_type": "Run", "private": "true", "visibility": "only_me"}}, 0},
 		{"update without updates", map[string]interface{}{"object_type": "activity", "object_id": 1, "aspect_type": "update", "owner_id": 2}, 0},
-		{"delete", map[string]interface{}{"object_type": "activity", "object_id": 1, "aspect_type": "delete", "owner_id": 2}, 0},
+		{"delete", map[string]interface{}{"object_type": "activity", "object_id": 1, "aspect_type": "delete", "owner_id": 2}, 1},
 		{"athlete deauthorize", map[string]interface{}{"object_type": "athlete", "object_id": 2, "aspect_type": "update", "owner_id": 2, "updates": map[string]interface{}{"authorized": "false"}}, 0},
 	}
 	for _, tc := range cases {
