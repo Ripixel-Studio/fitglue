@@ -34,6 +34,14 @@ type Source interface {
 	StravaID(ctx context.Context, sc *pbactivity.ShowcasedActivity) (string, error)
 }
 
+// SiblingSource is an optional Source capability: the showcase that carries a race's
+// official splits when the race was posted twice (the watch's activity with the heart
+// rate, and a race-timing app's with the official splits, which has no profile entry
+// of its own). Nil when there is none.
+type SiblingSource interface {
+	OfficialSibling(ctx context.Context, sc *pbactivity.ShowcasedActivity) (*pbactivity.ShowcasedActivity, error)
+}
+
 // Writer is the destination: the site folder of the showcase-assets bucket, or
 // a local directory for --dry-run. Names are relative to the site folder
 // ("index.json", "activity/<id>.json", "roundup/<key>.json").
@@ -332,7 +340,18 @@ func writeActivity(ctx context.Context, deps Deps, entry *pbactivity.ShowcasePro
 		deps.logf("strava id for %s unavailable: %v", entry.ShowcaseId, err)
 		stravaID = ""
 	}
-	b, err := BuildActivity(sc, entry, now, deps.zones(), BuildLinks(sc, stravaID))
+	var siblings []*pbactivity.ShowcasedActivity
+	if ss, ok := deps.Source.(SiblingSource); ok && isHyroxActivity(sc) && !HasOfficialSplits(sc) {
+		sib, err := ss.OfficialSibling(ctx, sc)
+		if err != nil {
+			// The activity's own splits still export: never fail it for the sibling.
+			deps.logf("official splits sibling for %s unavailable: %v", entry.ShowcaseId, err)
+		} else if sib != nil {
+			deps.logf("%s: official splits from %s", entry.ShowcaseId, sib.ShowcaseId)
+			siblings = append(siblings, sib)
+		}
+	}
+	b, err := BuildActivity(sc, entry, now, deps.zones(), BuildLinks(sc, stravaID), siblings...)
 	if err != nil {
 		return fmt.Errorf("build %s: %w", entry.ShowcaseId, err)
 	}

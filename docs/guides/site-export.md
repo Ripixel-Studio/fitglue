@@ -52,7 +52,11 @@ deleted (F1.5b). On top of that, per the contract:
   `cardio-time` / `sport` / `untraditional`). Hyrox races with splits also get
   `race` (official splits, division, placings, per-segment avg/max HR —
   contract §3.4) and distance activities with HR get `kmSplits` (avg/max HR per
-  whole km — §3.5); both are omitted otherwise.
+  whole km — §3.5); both are omitted otherwise. When a race was posted twice (the
+  watch's activity, and a race-timing app's such as ROXFIT, which has no profile
+  entry), the watch's activity takes the official splits, division and ranks from the
+  showcase that started within 20 minutes of it, keeps its own heart rate, and names
+  the source in `race.officialFrom`.
 - `roundup/<key>.json`: the `ShowcaseRoundup` minus `userId`, plus the derived
   `previousKey`.
 

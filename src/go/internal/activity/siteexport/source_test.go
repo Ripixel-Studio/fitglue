@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/fitglue/server/src/go/internal/activity"
 	"github.com/fitglue/server/src/go/internal/infra"
@@ -25,6 +26,18 @@ type fakeStore struct {
 	prs          []*pbactivity.ShowcaseTopPR
 	prefsCalls   int
 	profileWrite bool
+	all          []*pbactivity.ShowcasedActivity // ListShowcasedActivitiesByUser
+}
+
+func (s *fakeStore) ListShowcasedActivitiesByUser(_ context.Context, _ string, limit, offset int32) ([]*pbactivity.ShowcasedActivity, int32, error) {
+	end := int(offset) + int(limit)
+	if end > len(s.all) {
+		end = len(s.all)
+	}
+	if int(offset) >= end {
+		return nil, int32(len(s.all)), nil
+	}
+	return s.all[offset:end], int32(len(s.all)), nil
 }
 
 func (s *fakeStore) GetShowcaseProfileBySlug(_ context.Context, slug string) (*pbactivity.ShowcaseProfile, error) {
@@ -175,4 +188,35 @@ func TestServiceSource(t *testing.T) {
 
 func (s *fakeStore) GetPipelineRun(context.Context, string, string) (*pbpipeline.PipelineRun, error) {
 	return nil, nil
+}
+
+func TestServiceSource_OfficialSibling(t *testing.T) {
+	gun := time.Date(2026, 3, 28, 11, 40, 0, 0, time.UTC)
+	watch := &pbactivity.ShowcasedActivity{ShowcaseId: "hyrox-london-olympia-2026-03-28", Title: "Hyrox - London Olympia - 1:23:47", StartTime: timestamppb.New(gun.Add(-3 * time.Second))}
+	// ROXFIT's document has no start_time: its activity data does (hydrated on read).
+	roxfit := &pbactivity.ShowcasedActivity{ShowcaseId: "hyrox-london-mens-single-2026-03-28", Title: "HYROX London - Men's Single", Description: roxfitDoubles,
+		ActivityData: &pbactivity.StandardizedActivity{StartTime: timestamppb.New(gun)}}
+	otherDay := &pbactivity.ShowcasedActivity{ShowcaseId: "hyrox-rome-2026-09-27", Description: roxfitDoubles, StartTime: timestamppb.New(gun.AddDate(0, 6, 0))}
+	sameDayLater := &pbactivity.ShowcasedActivity{ShowcaseId: "evening-2026-03-28", Description: roxfitDoubles, StartTime: timestamppb.New(gun.Add(5 * time.Hour))}
+
+	store := &fakeStore{
+		profile:   testProfile(),
+		showcases: map[string]*pbactivity.ShowcasedActivity{watch.ShowcaseId: watch, roxfit.ShowcaseId: roxfit, otherDay.ShowcaseId: otherDay},
+		all:       []*pbactivity.ShowcasedActivity{watch, otherDay, sameDayLater, {ShowcaseId: roxfit.ShowcaseId, Title: roxfit.Title, Description: roxfit.Description}},
+	}
+	svc := activity.NewService(store, &fakeBlob{blobs: map[string][]byte{}}, nil, "artifacts", "showcase-assets", infra.NewLogger())
+	src := ServiceSource{Service: svc, Store: store}
+
+	got, err := src.OfficialSibling(context.Background(), watch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.ShowcaseId != roxfit.ShowcaseId {
+		t.Fatalf("sibling = %v", got)
+	}
+	lone := &pbactivity.ShowcasedActivity{ShowcaseId: "x-2026-01-01", StartTime: timestamppb.New(time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC))}
+	store.showcases[lone.ShowcaseId] = lone
+	if got, err := src.OfficialSibling(context.Background(), lone); err != nil || got != nil {
+		t.Errorf("no race that day: %v %v", got, err)
+	}
 }

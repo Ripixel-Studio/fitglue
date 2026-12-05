@@ -1,6 +1,7 @@
 package siteexport
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -197,5 +198,86 @@ func TestBuildActivity_RaceAndSortedSeries(t *testing.T) {
 			t.Fatalf("series not in time order: %v after %v", *e, prev)
 		}
 		prev = *e
+	}
+}
+
+func TestDeriveRace_OfficialSplitsFromSibling(t *testing.T) {
+	// The watch's activity (FitGlue's own split block, HR records) and ROXFIT's separate
+	// post of the same race: the export takes ROXFIT's splits, keeps the watch's HR.
+	desc := "I am beyonddddd proud\n\n🏁 Hyrox - Men's Open:\n🏃 Run 1: 4:49\n⛷️ SkiErg: 4:18\n🏃 Run 2: 5:35\n⏱️ Total: 1:24:02"
+	watch := showcase("Hyrox - Birmingham - 1:15:29", desc, hrRecords(4600, func(int) int32 { return 160 }), 4529)
+	roxfit := showcase("HYROX Birmingham - Men's Doubles", roxfitDoubles, nil, 4529)
+	roxfit.ShowcaseId = "roxfit"
+
+	race := DeriveRace(watch, roxfit)
+	if race == nil || race.SplitSource != "official" || race.OfficialFrom != "roxfit" {
+		t.Fatalf("%+v", race)
+	}
+	if race.RoxzoneSecs != 374 || len(race.Segments) != 16 || race.Division.Key != "men_doubles" {
+		t.Errorf("roxzone %v segs %d div %+v", race.RoxzoneSecs, len(race.Segments), race.Division)
+	}
+	if !race.HasHeartRate || race.Segments[0].AvgHr != 160 {
+		t.Errorf("heart rate from the watch's own records: %+v", race.Segments[0])
+	}
+	if race.TotalSeconds != 4529 || race.TotalSource != "title" {
+		t.Errorf("total from the activity's own title: %v %q", race.TotalSeconds, race.TotalSource)
+	}
+
+	// Its own official block wins over a sibling's.
+	own := showcase("Hyrox Birmingham", roxfitDoubles, nil, 4529)
+	if r := DeriveRace(own, roxfit); r == nil || r.OfficialFrom != "" {
+		t.Errorf("own splits: %+v", r)
+	}
+	// A sibling without an official block changes nothing.
+	plain := showcase("Hyrox x", "no splits here", nil, 1)
+	plain.ShowcaseId = "plain"
+	if r := DeriveRace(watch, plain); r == nil || r.SplitSource != "description" {
+		t.Errorf("plain sibling: %+v", r)
+	}
+}
+
+// siblingSource is the fake source plus the SiblingSource capability.
+type siblingSource struct {
+	*fakeSource
+	sibling *pbactivity.ShowcasedActivity
+	asked   []string
+}
+
+func (s *siblingSource) OfficialSibling(_ context.Context, sc *pbactivity.ShowcasedActivity) (*pbactivity.ShowcasedActivity, error) {
+	s.asked = append(s.asked, sc.ShowcaseId)
+	return s.sibling, nil
+}
+
+func TestExportActivity_TakesOfficialSplitsFromSibling(t *testing.T) {
+	watch := showcase("Hyrox - Birmingham - 1:15:29", "Loved it\n\n🏁 Hyrox - Men's Open:\n🏃 Run 1: 4:49\n⛷️ SkiErg: 4:18\n🏃 Run 2: 5:35", nil, 4529)
+	watch.ShowcaseId = "hyrox-bham"
+	watch.StartTime = timestamppb.New(raceStart)
+	roxfit := showcase("HYROX Birmingham - Men's Doubles", roxfitDoubles, nil, 4529)
+	roxfit.ShowcaseId = "roxfit-bham"
+
+	src := &siblingSource{fakeSource: newFakeSource(), sibling: roxfit}
+	src.showcases["hyrox-bham"] = watch
+	src.entries = append(src.entries, &pbactivity.ShowcaseProfileEntry{ShowcaseId: "hyrox-bham", Title: watch.Title, StartTime: watch.StartTime})
+	w := newMemWriter()
+	if err := ExportActivity(context.Background(), testDeps(src, w), "james", "hyrox-bham"); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Race Race `json:"race"`
+	}
+	if err := json.Unmarshal(w.files["activity/hyrox-bham.json"], &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Race.SplitSource != "official" || got.Race.OfficialFrom != "roxfit-bham" || got.Race.RoxzoneSecs != 374 {
+		t.Errorf("race = %+v", got.Race)
+	}
+
+	// An activity with its own official splits never asks for a sibling.
+	src.asked = nil
+	if err := ExportActivity(context.Background(), testDeps(src, w), "james", "push-day-2026-10-13"); err != nil {
+		t.Fatal(err)
+	}
+	if len(src.asked) != 0 {
+		t.Errorf("asked for %v", src.asked)
 	}
 }

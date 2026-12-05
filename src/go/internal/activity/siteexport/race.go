@@ -29,6 +29,10 @@ type Race struct {
 	OverallRank  int           `json:"overallRank"`  // 0 = not reported
 	AgeGroupRank int           `json:"ageGroupRank"` // 0 = not reported
 	SplitSource  string        `json:"splitSource"`  // "official" | "laps" | "description"
+	// OfficialFrom is the showcase id the official splits were read from when they are
+	// not this activity's own: a race-timing app (ROXFIT) posted the race as its own
+	// activity, and this one (the watch's, with the heart rate) carries none.
+	OfficialFrom string        `json:"officialFrom,omitempty"`
 	StartsApprox bool          `json:"startsEstimated"`
 	HasHeartRate bool          `json:"hasHeartRate"`
 	Segments     []RaceSegment `json:"segments"`
@@ -154,24 +158,39 @@ func isHyroxActivity(sc *pbactivity.ShowcasedActivity) bool {
 // splits. Splits come, most authoritative first, from a race-timing app's official block
 // in the description, the tagger's lap-based summary (real lap start times), or FitGlue's
 // own split block in the description (older races re-ingested without their laps).
-func DeriveRace(sc *pbactivity.ShowcasedActivity) *Race {
+//
+// siblings are other showcases of the same race (OfficialSibling): when this activity
+// has no official block and a sibling does, the sibling's splits, division and ranks
+// are used, while the heart rate still comes from this activity's own records.
+func DeriveRace(sc *pbactivity.ShowcasedActivity, siblings ...*pbactivity.ShowcasedActivity) *Race {
 	if sc == nil || !isHyroxActivity(sc) {
 		return nil
 	}
 	data := sc.ActivityData
-	desc := sc.Description
-	if desc == "" && data != nil {
-		desc = data.Description
-	}
+	desc := descOf(sc)
 	title := sc.Title
 	if title == "" && data != nil {
 		title = data.Name
+	}
+	officialFrom := ""
+	if _, ok := hyrox.ParseOfficialSplits(desc); !ok {
+		for _, sib := range siblings {
+			if sib == nil || sib.ShowcaseId == sc.ShowcaseId {
+				continue
+			}
+			if sd := descOf(sib); sd != "" {
+				if _, ok := hyrox.ParseOfficialSplits(sd); ok {
+					desc, officialFrom = sd, sib.ShowcaseId
+					break
+				}
+			}
+		}
 	}
 
 	records := timedRecords(data)
 	start := sessionStart(data, records)
 
-	race := &Race{RaceType: "hyrox", IsSimulation: hyrox.IsSimulation(title), Event: hyrox.EventName(title)}
+	race := &Race{RaceType: "hyrox", IsSimulation: hyrox.IsSimulation(title), Event: hyrox.EventName(title), OfficialFrom: officialFrom}
 	type seg struct {
 		hyrox.Segment
 		offset float64
@@ -251,6 +270,27 @@ func DeriveRace(sc *pbactivity.ShowcasedActivity) *Race {
 		race.Segments = append(race.Segments, rs)
 	}
 	return race
+}
+
+// descOf is the showcase's description, falling back to the activity data's.
+func descOf(sc *pbactivity.ShowcasedActivity) string {
+	if sc.Description != "" {
+		return sc.Description
+	}
+	if sc.ActivityData != nil {
+		return sc.ActivityData.Description
+	}
+	return ""
+}
+
+// HasOfficialSplits reports whether the showcase's own description carries a
+// race-timing app's official split block.
+func HasOfficialSplits(sc *pbactivity.ShowcasedActivity) bool {
+	if sc == nil {
+		return false
+	}
+	_, ok := hyrox.ParseOfficialSplits(descOf(sc))
+	return ok
 }
 
 type offsetSegment struct {
