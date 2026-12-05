@@ -169,11 +169,13 @@ func BuildIndex(profile *pbactivity.ShowcaseProfile, entries []*pbactivity.Showc
 //
 // zones are the privacy zones (privacyzones.go); nil fails closed: routePoints is []
 // and location coordinates are dropped unless the activity is a race or a parkrun.
-func BuildActivity(showcase *pbactivity.ShowcasedActivity, entry *pbactivity.ShowcaseProfileEntry, now time.Time, zones *Zones, links *Links) ([]byte, error) {
+//
+// siblings are other showcases of the same race, for official splits (DeriveRace).
+func BuildActivity(showcase *pbactivity.ShowcasedActivity, entry *pbactivity.ShowcaseProfileEntry, now time.Time, zones *Zones, links *Links, siblings ...*pbactivity.ShowcasedActivity) ([]byte, error) {
 	category := ResolveCategory(showcase)
 	whole := IsWhole(showcase)
 	series, route := DeriveTelemetry(showcase.ActivityData, zones, whole)
-	race := DeriveRace(showcase)
+	race := DeriveRace(showcase, siblings...)
 	kmSplits := DeriveKmSplits(showcase.ActivityData, category)
 	tag, isRace := activitytag.ForShowcase(showcase)
 	var raceType, raceVariant string

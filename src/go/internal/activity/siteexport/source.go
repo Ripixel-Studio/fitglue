@@ -2,6 +2,8 @@ package siteexport
 
 import (
 	"context"
+	"strings"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -133,4 +135,71 @@ func (s ServiceSource) stravaActivityID(ctx context.Context, sc *pbactivity.Show
 		return "", nil
 	}
 	return id, nil
+}
+
+// siblingWindow is how far apart two showcases of one race may start: a race-timing
+// app stamps the gun time, the watch whenever it was started.
+const siblingWindow = 20 * time.Minute
+
+// siblingPage is the page size for listing the user's showcases.
+const siblingPage = 500
+
+// OfficialSibling finds the showcase that carries sc's race's official splits: one of
+// the user's showcases (with or without a profile entry) whose own description has an
+// official split block and which started within siblingWindow of sc. Only same-day
+// candidates are hydrated for their start time.
+func (s ServiceSource) OfficialSibling(ctx context.Context, sc *pbactivity.ShowcasedActivity) (*pbactivity.ShowcasedActivity, error) {
+	start := showcaseStart(sc)
+	if sc == nil || start.IsZero() || s.Store == nil {
+		return nil, nil
+	}
+	uid, err := (&ownerOf{store: s.Store, showcaseID: sc.ShowcaseId}).get(ctx)
+	if err != nil || uid == "" {
+		return nil, err
+	}
+	day := start.UTC().Format("2006-01-02")
+	var offset int32
+	for {
+		page, _, err := s.Store.ListShowcasedActivitiesByUser(ctx, uid, siblingPage, offset)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range page {
+			if c == nil || c.ShowcaseId == sc.ShowcaseId || !HasOfficialSplits(c) {
+				continue
+			}
+			cs := showcaseStart(c)
+			if cs.IsZero() {
+				if !strings.HasSuffix(c.ShowcaseId, day) {
+					continue
+				}
+				full, err := s.Showcase(ctx, c.ShowcaseId)
+				if err != nil || full == nil {
+					continue
+				}
+				c, cs = full, showcaseStart(full)
+			}
+			if d := cs.Sub(start); !cs.IsZero() && d < siblingWindow && d > -siblingWindow {
+				return c, nil
+			}
+		}
+		if len(page) < siblingPage {
+			return nil, nil
+		}
+		offset += int32(len(page))
+	}
+}
+
+// showcaseStart is the showcase's start time, from the document or its activity data.
+func showcaseStart(sc *pbactivity.ShowcasedActivity) time.Time {
+	if sc == nil {
+		return time.Time{}
+	}
+	if sc.StartTime != nil {
+		return sc.StartTime.AsTime()
+	}
+	if sc.ActivityData != nil && sc.ActivityData.StartTime != nil {
+		return sc.ActivityData.StartTime.AsTime()
+	}
+	return time.Time{}
 }
