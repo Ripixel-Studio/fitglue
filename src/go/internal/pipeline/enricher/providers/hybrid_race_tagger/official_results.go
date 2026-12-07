@@ -265,41 +265,59 @@ func venueFromTitle(summary string) string {
 }
 
 // officialFromResult turns a results-site result into official splits with exact start
-// offsets from the race replay (each Mat.At is from the race start): Run 1 at 0, Run n
-// at the n-1th "Rox Out", each station at its "<station> In" mat. A missing mat leaves
-// that segment without an offset (the summary then falls back to back-to-back starts).
+// offsets from the race replay (each Mat.At is from the race start; see matOffsets). If
+// any mat is missing or out of order no segment gets an offset (the block has no
+// "(at …)" and the summary falls back to back-to-back starts); durations are always the
+// summary table's.
 func officialFromResult(r *hyroxresults.Result) (hyrox.Splits, hyrox.Ranks) {
-	var roxOuts []time.Duration
-	stationIn := map[string]time.Duration{}
-	for _, m := range r.Mats {
-		switch {
-		case m.Label == "Rox Out":
-			roxOuts = append(roxOuts, m.At)
-		case strings.HasSuffix(m.Label, " In"):
-			if key := hyrox.StationKey(strings.TrimSuffix(m.Label, " In")); key != "" {
-				if _, seen := stationIn[key]; !seen {
-					stationIn[key] = m.At
-				}
-			}
-		}
-	}
+	offsets, exact := matOffsets(r.Mats)
 	out := hyrox.Splits{Source: hyrox.SourceOfficial, RoxzoneSeconds: r.Roxzone.Seconds()}
 	for i := 0; i < 8; i++ {
 		run := hyrox.Segment{Key: hyrox.RunKey(i + 1), Label: "Run " + strconv.Itoa(i+1), IsRun: true, Seconds: r.Runs[i].Seconds()}
-		switch {
-		case i == 0:
-			run.HasOffset = true
-		case i-1 < len(roxOuts):
-			run.StartOffsetSeconds, run.HasOffset = roxOuts[i-1].Seconds(), true
-		}
 		st := hyrox.Stations[i]
 		station := hyrox.Segment{Key: st.Key, Label: st.Label, Seconds: r.Stations[i].Seconds()}
-		if at, ok := stationIn[st.Key]; ok {
-			station.StartOffsetSeconds, station.HasOffset = at.Seconds(), true
+		if exact {
+			run.StartOffsetSeconds, run.HasOffset = offsets[2*i].Seconds(), true
+			station.StartOffsetSeconds, station.HasOffset = offsets[2*i+1].Seconds(), true
 		}
 		out.Segments = append(out.Segments, run, station)
 	}
 	return out, hyrox.Ranks{Overall: r.OverallRank, AgeGroup: r.AgeGroupRank}
+}
+
+// matOffsets walks the replay mats in order: Run 1 starts at the gun, station n at its
+// "<station> In" mat, Run n (n > 1) at the first "Rox Out" after station n-1's In. ok is
+// true only when all sixteen are found and strictly increasing; a missed or doubled chip
+// read then yields no offsets at all rather than shifted ones.
+func matOffsets(mats []hyroxresults.Mat) (offsets [16]time.Duration, ok bool) {
+	var found [16]bool
+	found[0] = true
+	last := -1 // the station whose In mat was crossed most recently
+	for _, m := range mats {
+		switch {
+		case m.Label == "Rox Out":
+			if last >= 0 && last < 7 && !found[2*(last+1)] {
+				offsets[2*(last+1)], found[2*(last+1)] = m.At, true
+			}
+		case strings.HasSuffix(m.Label, " In"):
+			key := hyrox.StationKey(strings.TrimSuffix(m.Label, " In"))
+			for i, st := range hyrox.Stations {
+				if key != "" && st.Key == key {
+					if !found[2*i+1] {
+						offsets[2*i+1], found[2*i+1] = m.At, true
+					}
+					last = i
+					break
+				}
+			}
+		}
+	}
+	for i := range offsets {
+		if !found[i] || (i > 0 && offsets[i] <= offsets[i-1]) {
+			return [16]time.Duration{}, false
+		}
+	}
+	return offsets, true
 }
 
 // officialTitle is the canonical race title: "Hyrox Open Men's Solo - London Excel -

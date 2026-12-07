@@ -700,3 +700,101 @@ func TestCalendarFeedErrorDoNotRetryFallsBack(t *testing.T) {
 		t.Errorf("want today's skip, got %+v", res.Metadata)
 	}
 }
+
+// excelWithMats is the Excel result with its replay mats rewritten by edit.
+func excelWithMats(t *testing.T, edit func([]hyroxresults.Mat) []hyroxresults.Mat) *hyroxresults.Result {
+	t.Helper()
+	r, err := hyroxresults.ParseDetail(resultsFixture(t, "detail.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Mats = edit(append([]hyroxresults.Mat(nil), r.Mats...))
+	return r
+}
+
+func assertExcelDurations(t *testing.T, sp hyrox.Splits) {
+	t.Helper()
+	if len(sp.Segments) != 16 {
+		t.Fatalf("segments %d", len(sp.Segments))
+	}
+	for i, seg := range sp.Segments {
+		if got := time.Duration(seg.Seconds) * time.Second; got != clockSecs(t, excelDurations[i]) {
+			t.Errorf("segment %d (%s) lasts %v, want %s", i, seg.Label, got, excelDurations[i])
+		}
+	}
+}
+
+// A missed "Rox Out" read once shifted every later run onto the next station's mat;
+// now any gap means no offsets at all, never wrong ones.
+func TestOfficialFromResult_MissingRoxOutDropsAllOffsets(t *testing.T) {
+	r := excelWithMats(t, func(ms []hyroxresults.Mat) []hyroxresults.Mat {
+		n := 0
+		for i, m := range ms {
+			if m.Label == "Rox Out" {
+				if n++; n == 3 { // the one after the sled pull: Run 4's start
+					return append(ms[:i], ms[i+1:]...)
+				}
+			}
+		}
+		t.Fatal("fixture has no third Rox Out")
+		return nil
+	})
+	sp, _ := officialFromResult(r)
+	assertExcelDurations(t, sp)
+	if sp.ExactStarts() {
+		t.Fatal("ExactStarts with a missing mat")
+	}
+	for i, seg := range sp.Segments {
+		if seg.HasOffset {
+			t.Errorf("segment %d (%s) has an offset %v", i, seg.Label, seg.StartOffsetSeconds)
+		}
+	}
+	if block := hyrox.FormatOfficialBlock("Open Men", sp, hyrox.Ranks{}, ""); strings.Contains(block, "(at ") {
+		t.Errorf("block carries offsets:\n%s", block)
+	}
+}
+
+// A duplicate "Rox Out" read (a second crossing a few seconds later) must not shift
+// later runs: the offsets stay the Excel ones.
+func TestOfficialFromResult_DuplicateRoxOutKeepsOffsets(t *testing.T) {
+	r := excelWithMats(t, func(ms []hyroxresults.Mat) []hyroxresults.Mat {
+		for i, m := range ms {
+			if m.Label == "Rox Out" {
+				dup := hyroxresults.Mat{Label: "Rox Out", At: m.At + 4*time.Second}
+				return append(ms[:i+1], append([]hyroxresults.Mat{dup}, ms[i+1:]...)...)
+			}
+		}
+		t.Fatal("fixture has no Rox Out")
+		return nil
+	})
+	sp, _ := officialFromResult(r)
+	assertExcelDurations(t, sp)
+	if !sp.ExactStarts() {
+		t.Fatal("a duplicate mat lost the offsets")
+	}
+	for i, seg := range sp.Segments {
+		if got := time.Duration(seg.StartOffsetSeconds) * time.Second; got != clockSecs(t, excelOffsets[i]) {
+			t.Errorf("segment %d (%s) at %v, want %s", i, seg.Label, got, excelOffsets[i])
+		}
+	}
+}
+
+// A station mat missing (its "In" never read) also drops every offset.
+func TestOfficialFromResult_MissingStationInDropsAllOffsets(t *testing.T) {
+	r := excelWithMats(t, func(ms []hyroxresults.Mat) []hyroxresults.Mat {
+		for i, m := range ms {
+			if strings.HasSuffix(m.Label, "Row In") {
+				return append(ms[:i], ms[i+1:]...)
+			}
+		}
+		t.Fatal("fixture has no Row In")
+		return nil
+	})
+	sp, _ := officialFromResult(r)
+	assertExcelDurations(t, sp)
+	for i, seg := range sp.Segments {
+		if seg.HasOffset {
+			t.Errorf("segment %d (%s) has an offset", i, seg.Label)
+		}
+	}
+}
