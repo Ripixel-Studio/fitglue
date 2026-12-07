@@ -42,6 +42,17 @@ const (
 	configResultsGender   = "results_gender"
 )
 
+// Exported for the pipeline's Hyrox checker (internal/pipeline/hyrox_checker.go), which
+// finds the official-results inputs and the athlete's name on the results site.
+const (
+	// ProviderID is the tagger's EnricherProviderId on its pending inputs.
+	ProviderID = "hybrid_race_tagger"
+	// OfficialKind is the official-results input's ProviderMetadata "kind".
+	OfficialKind        = officialKind
+	ConfigResultsName   = configResultsName
+	ConfigResultsGender = configResultsGender
+)
+
 const (
 	officialSectionHeader = "⏱️ Official results:"
 	officialPlaceholder   = officialSectionHeader + " waiting for HYROX to publish…"

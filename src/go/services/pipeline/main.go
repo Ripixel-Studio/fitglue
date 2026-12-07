@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/storage"
 	cloudevents "github.com/cloudevents/sdk-go/v2"
@@ -20,6 +21,7 @@ import (
 	"github.com/fitglue/server/src/go/internal/pipeline/splitter"
 	"github.com/fitglue/server/src/go/pkg/bootstrap"
 	firestore "github.com/fitglue/server/src/go/pkg/docstore"
+	"github.com/fitglue/server/src/go/pkg/hyroxresults"
 	infradb "github.com/fitglue/server/src/go/pkg/infrastructure/database"
 	"github.com/fitglue/server/src/go/pkg/infrastructure/localqueue"
 	infrapubsub "github.com/fitglue/server/src/go/pkg/infrastructure/pubsub"
@@ -111,6 +113,14 @@ func main() {
 
 	mux := http.NewServeMux()
 	parkrunChecker := pipeline.NewParkrunChecker(db, svc, logger)
+
+	// Hyrox official results: a calendar race's WAITING official_results input is looked
+	// up on results.hyrox.com every 15 min (first pass a minute after start) and resumed
+	// once the result is posted. In-process: the pipeline service is long-running on the box.
+	hyroxChecker := pipeline.NewHyroxChecker(db, svc,
+		&hyroxresults.Client{HTTP: &http.Client{Timeout: 15 * time.Second}},
+		pipeline.HyroxResultsConfig(db), logger)
+	go hyroxChecker.Loop(ctx, 15*time.Minute)
 
 	// Push endpoints: on Cloud Run the platform verifies the subscription's
 	// OIDC token; on the box PUBSUB_PUSH_AUDIENCE turns the check on here.

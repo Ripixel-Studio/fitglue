@@ -51,7 +51,7 @@ func (p *HybridRaceTaggerProvider) SetService(s *bootstrap.Service) {
 	p.service = s
 }
 
-func (p *HybridRaceTaggerProvider) Name() string { return "hybrid_race_tagger" }
+func (p *HybridRaceTaggerProvider) Name() string { return ProviderID }
 
 func (p *HybridRaceTaggerProvider) ProviderType() pbplugin.EnricherProviderType {
 	return pbplugin.EnricherProviderType_ENRICHER_PROVIDER_HYBRID_RACE_TAGGER
