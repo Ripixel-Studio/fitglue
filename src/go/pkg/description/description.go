@@ -5,6 +5,7 @@
 package description
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -136,30 +137,47 @@ func ExtractSection(description, headerPrefix string) string {
 	return strings.TrimSpace(description[start:end])
 }
 
+// SectionHeaders returns the replaceable section headers a pipeline declared
+// (payloadMetadata entries keyed "section_header_*"), sorted by key so the
+// order never depends on Go's map iteration.
+func SectionHeaders(payloadMetadata map[string]string) []string {
+	keys := make([]string, 0, len(payloadMetadata))
+	for key, val := range payloadMetadata {
+		if strings.HasPrefix(key, "section_header_") && val != "" {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	headers := make([]string, 0, len(keys))
+	for _, key := range keys {
+		headers = append(headers, payloadMetadata[key])
+	}
+	return headers
+}
+
 // MergeDescription merges a freshly-computed payload description into a destination's
 // existing remote description for a cross-source Update() call. If the pipeline declared
-// a replaceable section (a payloadMetadata entry keyed "section_header_*") and that
-// section already exists remotely, only that section is replaced. Otherwise the payload
-// and existing descriptions are reconciled block-by-block (see mergeBlocks).
+// replaceable sections (payloadMetadata entries keyed "section_header_*") and any of them
+// already exists remotely, every one present is replaced (in key order) and nothing else
+// changes. Otherwise the payload and existing descriptions are reconciled block-by-block
+// (see mergeBlocks).
 func MergeDescription(existingDescription, payloadDescription string, payloadMetadata map[string]string) string {
 	if payloadDescription == "" {
 		return existingDescription
 	}
 
-	sectionHeader := ""
-	for key, val := range payloadMetadata {
-		if strings.HasPrefix(key, "section_header_") {
-			sectionHeader = val
-			break
+	result, replacedAny := existingDescription, false
+	for _, header := range SectionHeaders(payloadMetadata) {
+		if !HasSection(result, header) {
+			continue
+		}
+		replacedAny = true
+		if newSectionContent := ExtractSection(payloadDescription, header); newSectionContent != "" {
+			result = ReplaceSection(result, header, newSectionContent)
 		}
 	}
-
-	if sectionHeader != "" && HasSection(existingDescription, sectionHeader) {
-		newSectionContent := ExtractSection(payloadDescription, sectionHeader)
-		if newSectionContent != "" {
-			return ReplaceSection(existingDescription, sectionHeader, newSectionContent)
-		}
-		return existingDescription
+	if replacedAny {
+		return result
 	}
 
 	if existingDescription == "" {
