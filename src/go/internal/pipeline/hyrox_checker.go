@@ -113,13 +113,24 @@ func (c *HyroxChecker) Loop(ctx context.Context, every time.Duration) {
 			return
 		case <-time.After(wait):
 		}
-		checked, resolved, expired, err := c.RunOnce(ctx)
-		if err != nil {
-			c.logger.Warn(ctx, "hyrox checker: pass failed", "error", err)
-		} else if checked > 0 {
-			c.logger.Info(ctx, "hyrox checker: pass done", "checked", checked, "resolved", resolved, "expired", expired)
-		}
+		c.pass(ctx)
 		wait = every
+	}
+}
+
+// pass is one Loop pass. A panic in it (the lookup, the parsing, the submit) is logged
+// and the loop goes on: the checker shares a process with the pipeline's ingest.
+func (c *HyroxChecker) pass(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.logger.Error(ctx, "hyrox checker: pass panicked", "panic", r)
+		}
+	}()
+	checked, resolved, expired, err := c.RunOnce(ctx)
+	if err != nil {
+		c.logger.Warn(ctx, "hyrox checker: pass failed", "error", err)
+	} else if checked > 0 {
+		c.logger.Info(ctx, "hyrox checker: pass done", "checked", checked, "resolved", resolved, "expired", expired)
 	}
 }
 

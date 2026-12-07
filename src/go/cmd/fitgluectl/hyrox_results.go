@@ -47,7 +47,7 @@ var liveHyroxResultsDeps = hyroxResultsDeps{
 
 // hyroxResultsCommand:
 //
-//	hyrox-results lookup --date 2026-12-03 --venue "London ExCEL" --division H_ --start 09:30:24 [--name "King|James"] [--gender men]
+//	hyrox-results lookup --date 2026-12-03 --venue "London ExCEL" --division H_ --start 09:30:24 --name "Surname|Firstname" [--gender men]
 //	hyrox-results check [--dry-run]
 //
 // lookup asks the official results site (no store access) and prints the block and
@@ -100,7 +100,7 @@ func hyroxLookup(ctx context.Context, args []string, stdout, stderr io.Writer, d
 	venue := fs.String("venue", "", `venue as the calendar names it, e.g. "London ExCEL"`)
 	prefix := fs.String("division", "H_", "results-site division prefix: H_, HPRO_, HD_, HDP_, HMR_")
 	start := fs.String("start", "", "activity start, London time of day 15:04:05")
-	name := fs.String("name", "King|James", `athlete as the results site lists them, "Surname|Firstname"`)
+	name := fs.String("name", "", `required: athlete as the results site lists them, "Surname|Firstname"`)
 	gender := fs.String("gender", "men", "men or women (mixed for HMR_)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -108,6 +108,11 @@ func hyroxLookup(ctx context.Context, args []string, stdout, stderr io.Writer, d
 	if *date == "" || *venue == "" || *start == "" {
 		fs.Usage()
 		return errors.New("--date, --venue and --start are required")
+	}
+	surname, firstname, _ := strings.Cut(*name, "|")
+	surname, firstname = strings.TrimSpace(surname), strings.TrimSpace(firstname)
+	if surname == "" || firstname == "" {
+		return errors.New("--name is required (Surname|Firstname)")
 	}
 	day, err := time.ParseInLocation("2006-01-02", *date, londonTZ)
 	if err != nil {
@@ -122,13 +127,12 @@ func hyroxLookup(ctx context.Context, args []string, stdout, stderr io.Writer, d
 	if !ok {
 		return fmt.Errorf("no division for --division %s --gender %s", *prefix, *gender)
 	}
-	surname, firstname, _ := strings.Cut(*name, "|")
 	res, err := deps.client().Find(ctx, hyroxresults.Query{
 		Date:           day,
 		Venue:          *venue,
 		DivisionPrefix: *prefix,
-		Surname:        strings.TrimSpace(surname),
-		Firstname:      strings.TrimSpace(firstname),
+		Surname:        surname,
+		Firstname:      firstname,
 		ActivityStart:  activityStart,
 	})
 	if errors.Is(err, hyroxresults.ErrNotPosted) {

@@ -19,7 +19,7 @@
 //	fitgluectl retitle [--apply] [--json]                  canonical numbered titles (parkrun, club runs) + counters; Firestore only
 //	fitgluectl snapshot --out PATH                         consistent copy of the SQLite file for the backup
 //	fitgluectl migrate-firestore [--apply]                 copy Firestore into the box's SQLite store (docs table), compare counts
-//	fitgluectl hyrox-results lookup --date 2026-12-03 --venue "London ExCEL" --division H_ --start 09:30:24  the official result (results site only)
+//	fitgluectl hyrox-results lookup --date 2026-12-03 --venue "London ExCEL" --division H_ --start 09:30:24 --name "Surname|Firstname"  the official result (results site only)
 //	fitgluectl hyrox-results check [--dry-run]               one Hyrox checker pass: submit posted official results, expire stale waits
 //	fitgluectl voice-samples [--since 2025-01-01] [--out PATH] his own words from pipeline runs, JSONL 0600; prints counts only
 //

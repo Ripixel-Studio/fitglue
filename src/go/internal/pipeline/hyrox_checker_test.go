@@ -351,3 +351,27 @@ func TestHyroxResultsConfig_ReadsTheTaggersTypedConfig(t *testing.T) {
 		t.Errorf("cfg for a missing pipeline = %q, want empty", name)
 	}
 }
+
+// A panic in a pass (here the submit) is logged and the loop carries on to the next
+// tick: the checker runs inside the pipeline service, which must not go down with it.
+func TestHyroxChecker_Loop_SurvivesAPanickingPass(t *testing.T) {
+	r := newCheckerRig(t, resultstest.Options{Posted: true}, officialInput("in-1", time.Now().Add(40*time.Hour)))
+	var panics int32
+	r.checker.submit = func(context.Context, *pbsvc.SubmitInputRequest) error {
+		atomic.AddInt32(&panics, 1)
+		panic("boom")
+	}
+	r.checker.firstDelay = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.checker.Loop(ctx, 5*time.Millisecond); close(done) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for atomic.LoadInt32(&panics) < 2 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if n := atomic.LoadInt32(&panics); n < 2 {
+		t.Fatalf("loop ran %d panicking passes, want >= 2 (it must survive the first)", n)
+	}
+}

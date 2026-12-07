@@ -43,7 +43,7 @@ func TestHyroxResultsLookup_PrintsBlockAndTitle(t *testing.T) {
 func TestHyroxResultsLookup_NotPosted(t *testing.T) {
 	var out, errOut bytes.Buffer
 	deps := fixtureDeps(t, false, nil)
-	args := []string{"lookup", "--date", "2026-12-03", "--venue", "London ExCEL", "--division", "H_", "--start", "09:30:24"}
+	args := []string{"lookup", "--date", "2026-12-03", "--venue", "London ExCEL", "--division", "H_", "--start", "09:30:24", "--name", "King|James"}
 	if err := hyroxResultsCommand(context.Background(), args, &out, &errOut, deps); err != nil {
 		t.Fatal(err)
 	}
@@ -131,5 +131,20 @@ func TestHyroxResultsCheck_Submits(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "checked 1, resolved 1, expired 0") {
 		t.Errorf("output %q", out.String())
+	}
+}
+
+func TestHyroxResultsLookup_NeedsName(t *testing.T) {
+	for _, name := range []string{"", "King", "|James"} {
+		var out, errOut bytes.Buffer
+		deps := fixtureDeps(t, true, nil)
+		args := []string{"lookup", "--date", "2026-12-03", "--venue", "London ExCEL", "--division", "H_", "--start", "09:30:24"}
+		if name != "" {
+			args = append(args, "--name", name)
+		}
+		err := hyroxResultsCommand(context.Background(), args, &out, &errOut, deps)
+		if err == nil || !strings.Contains(err.Error(), "--name is required (Surname|Firstname)") {
+			t.Errorf("--name %q: err %v", name, err)
+		}
 	}
 }
