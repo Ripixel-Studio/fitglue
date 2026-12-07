@@ -375,3 +375,39 @@ func TestHyroxChecker_Loop_SurvivesAPanickingPass(t *testing.T) {
 		t.Fatalf("loop ran %d panicking passes, want >= 2 (it must survive the first)", n)
 	}
 }
+
+// F5: past slowAfter (6 h) since the input was created, an input is looked up at most
+// once an hour; the first hours keep the full cadence, and expiry is never held back.
+func TestHyroxChecker_OlderInputsHourly(t *testing.T) {
+	now := time.Date(2026, 12, 3, 20, 0, 0, 0, time.UTC)
+	old := officialInput("in-old", now.Add(40*time.Hour))
+	old.CreatedAt = timestamppb.New(now.Add(-7 * time.Hour))
+	young := officialInput("in-young", now.Add(40*time.Hour))
+	young.CreatedAt = timestamppb.New(now.Add(-2 * time.Hour))
+	r := newCheckerRig(t, resultstest.Options{Posted: false}, old, young)
+	clock := now
+	r.checker.now = func() time.Time { return clock }
+
+	lookups := func() int { return len(r.cfgCalls) }
+	r.checker.lastLookup = map[string]time.Time{
+		"u1/in-old":   now.Add(-20 * time.Minute),
+		"u1/in-young": now.Add(-20 * time.Minute),
+	}
+	if checked, _, _, _ := r.checker.RunOnce(context.Background()); checked != 1 || lookups() != 1 || r.cfgCalls[0] != "u1/p1" {
+		t.Fatalf("7 h old, looked up 20 min ago: checked %d lookups %d; want only the young one", checked, lookups())
+	}
+	r.checker.lastLookup["u1/in-old"] = now.Add(-61 * time.Minute)
+	if checked, _, _, _ := r.checker.RunOnce(context.Background()); checked != 2 || lookups() != 3 {
+		t.Fatalf("7 h old, looked up 61 min ago: checked %d lookups %d; want both", checked, lookups())
+	}
+	// That lookup was recorded: 15 min on it is skipped again.
+	clock = now.Add(15 * time.Minute)
+	if checked, _, _, _ := r.checker.RunOnce(context.Background()); checked != 1 || lookups() != 4 {
+		t.Fatalf("15 min after an hourly lookup: checked %d lookups %d", checked, lookups())
+	}
+	// Past its deadline a throttled input still expires on the next pass.
+	old.AutoDeadline = timestamppb.New(clock.Add(-time.Minute))
+	if _, _, expired, _ := r.checker.RunOnce(context.Background()); expired != 1 {
+		t.Fatalf("expired %d, want the old input expired despite the hourly cadence", expired)
+	}
+}

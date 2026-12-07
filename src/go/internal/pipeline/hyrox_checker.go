@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fitglue/server/src/go/internal/infra"
@@ -20,13 +21,22 @@ import (
 // (ProviderMetadata, "EXPIRED"); such an input stays WAITING and is skipped from then on.
 const officialStateKey = "official_results_state"
 
+// After slowAfter since an input was created it is looked up at most every slowEvery:
+// a result not up in the first hours rarely lands in the next 15 minutes, and up to
+// seven requests a pass for 48 h is more than the results site needs to see.
+const (
+	slowAfter = 6 * time.Hour
+	slowEvery = time.Hour
+)
+
 // HyroxChecker upgrades calendar Hyrox races with their official result. The tagger
 // leaves a WAITING, auto-populated "official_results" input when the result is not up
 // yet; every pass looks each one up on results.hyrox.com and, once it is posted, submits
 // tagger.OfficialInputData through SubmitInput, which resumes the pipeline (the
 // destinations Update the activity in place). Past its AutoDeadline (48 h) an input is
 // marked EXPIRED with no prompt, no new input and no push: Jarvis raises the one Health
-// warning. A results-site error leaves the input WAITING for the next pass.
+// warning. A results-site error leaves the input WAITING for the next pass. An input
+// older than slowAfter (6 h) is looked up at most hourly.
 type HyroxChecker struct {
 	db      shared.Database
 	results *hyroxresults.Client
@@ -36,6 +46,11 @@ type HyroxChecker struct {
 	submit     submitFunc
 	now        func() time.Time
 	firstDelay time.Duration
+
+	// lastLookup is when each input ("user/input id") was last looked up, in this
+	// process: a restart costs at most one early lookup per input.
+	lookupMu   sync.Mutex
+	lastLookup map[string]time.Time
 
 	// DryRun, when set, is told what each input would get ("submit" with the InputData,
 	// or "expire") and nothing is written.
@@ -54,6 +69,7 @@ func NewHyroxChecker(db shared.Database, svc *Service, results *hyroxresults.Cli
 		logger:     logger,
 		now:        time.Now,
 		firstDelay: time.Minute,
+		lastLookup: map[string]time.Time{},
 	}
 	c.submit = func(ctx context.Context, req *pbsvc.SubmitInputRequest) error {
 		if svc == nil {
@@ -142,7 +158,7 @@ func (c *HyroxChecker) RunOnce(ctx context.Context) (checked, resolved, expired 
 		return 0, 0, 0, err
 	}
 	for _, in := range inputs {
-		if !isOfficialInput(in) || in.ProviderMetadata[officialStateKey] == "EXPIRED" {
+		if !isOfficialInput(in) || in.ProviderMetadata[officialStateKey] == "EXPIRED" || c.resting(in) {
 			continue
 		}
 		checked++
@@ -155,6 +171,24 @@ func (c *HyroxChecker) RunOnce(ctx context.Context) (checked, resolved, expired 
 	}
 	return checked, resolved, expired, nil
 }
+
+// resting: an input older than slowAfter that was looked up under slowEvery ago waits
+// (never one past its deadline, which is expired at once).
+func (c *HyroxChecker) resting(in *pbpipeline.PendingInput) bool {
+	now := c.now()
+	if in.AutoDeadline != nil && now.After(in.AutoDeadline.AsTime()) {
+		return false
+	}
+	if in.CreatedAt == nil || now.Sub(in.CreatedAt.AsTime()) < slowAfter {
+		return false
+	}
+	c.lookupMu.Lock()
+	defer c.lookupMu.Unlock()
+	last, ok := c.lastLookup[lookupKey(in)]
+	return ok && now.Sub(last) < slowEvery
+}
+
+func lookupKey(in *pbpipeline.PendingInput) string { return in.UserId + "/" + in.ActivityId }
 
 // check settles one input: outcomeResolved, outcomeExpired or outcomeSkipped (still
 // waiting).
@@ -197,6 +231,12 @@ func (c *HyroxChecker) check(ctx context.Context, in *pbpipeline.PendingInput) s
 		return outcomeSkipped
 	}
 
+	c.lookupMu.Lock()
+	if c.lastLookup == nil {
+		c.lastLookup = map[string]time.Time{}
+	}
+	c.lastLookup[lookupKey(in)] = c.now()
+	c.lookupMu.Unlock()
 	result, err := c.results.Find(ctx, hyroxresults.Query{
 		Date:           raceStart.In(londonLoc),
 		Venue:          meta["venue"],
