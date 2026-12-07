@@ -67,6 +67,10 @@ const (
 	// calendarMinOverlap: the activity must overlap the race event by this much, so a
 	// warm-up that ends at (or just after) the gun is not taken as the race.
 	calendarMinOverlap = 10 * time.Minute
+	// minRaceDuration: nobody finishes a Hyrox in under ~53 minutes (the world record), so a
+	// shorter recording on race day is a warm-up, a shake-out or a class, never the race.
+	// It matters most for all-day calendar entries, which cover every activity that day.
+	minRaceDuration = 45 * time.Minute
 	// gunWindow bounds the watch-start → start-mat adjustment.
 	gunWindow   = 15 * time.Minute
 	httpTimeout = 15 * time.Second
@@ -165,21 +169,38 @@ func activityWindow(a *pbactivity.StandardizedActivity) (time.Time, time.Time, b
 // 429/503) is returned for the caller to retry.
 func calendarRace(ctx context.Context, r *ical.Reader, url string, a *pbactivity.StandardizedActivity, gender string) (*ical.Event, hyrox.Division, bool, error) {
 	start, end, ok := activityWindow(a)
-	if !ok || url == "" {
+	if !ok || url == "" || end.Sub(start) < minRaceDuration {
 		return nil, hyrox.Division{}, false, nil
 	}
 	events, err := r.Overlapping(ctx, url, start, end, calendarMinOverlap)
 	if err != nil {
 		return nil, hyrox.Division{}, false, err
 	}
-	for i := range events {
-		ev := events[i]
-		if !isHyroxRaceTitle(ev.Summary) || titleWords(ev.Summary)["relay"] {
-			continue
-		}
-		return &ev, divisionFromTitle(ev.Summary, gender), true, nil
+	if ev, ok := firstHyroxRace(events); ok {
+		return ev, divisionFromTitle(ev.Summary, gender), true, nil
+	}
+	// No timed race: an all-day entry on the race day (how most races go in the calendar,
+	// e.g. "Hyrox Manchester - Open Men's Singles" on 30 Jan 2027). The results lookup
+	// still has to find James's own start within a few minutes of the activity's.
+	allDay, err := r.AllDayOn(ctx, url, start)
+	if err != nil {
+		return nil, hyrox.Division{}, false, err
+	}
+	if ev, ok := firstHyroxRace(allDay); ok {
+		return ev, divisionFromTitle(ev.Summary, gender), true, nil
 	}
 	return nil, hyrox.Division{}, false, nil
+}
+
+// firstHyroxRace is the first event titled as a Hyrox race that is not a relay.
+func firstHyroxRace(events []ical.Event) (*ical.Event, bool) {
+	for i := range events {
+		ev := events[i]
+		if isHyroxRaceTitle(ev.Summary) && !titleWords(ev.Summary)["relay"] {
+			return &ev, true
+		}
+	}
+	return nil, false
 }
 
 // divisionFromTitle reads the division words of an event title; a title without a
