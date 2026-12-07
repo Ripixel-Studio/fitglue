@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/fitglue/server/src/go/pkg/hyrox"
+	"math"
 	"testing"
 	"time"
 
@@ -98,6 +99,18 @@ func TestDeriveRace_OfficialSplitsWithHeartRate(t *testing.T) {
 	}
 	if race.RunSeconds != 2661 || race.StationSecs != 1503 {
 		t.Errorf("runs %v stations %v", race.RunSeconds, race.StationSecs)
+	}
+	// The 5 s trace runs to the end of the last segment and reads the same HR per bucket.
+	last := race.Segments[len(race.Segments)-1]
+	tr := race.HrTrace
+	if tr == nil || tr.StepSeconds != 5 {
+		t.Fatalf("hrTrace = %+v", tr)
+	}
+	if want := int(math.Ceil((last.StartOffsetSeconds + last.DurationSeconds) / 5)); len(tr.Bpm) != want {
+		t.Errorf("trace len %d, want %d", len(tr.Bpm), want)
+	}
+	if tr.Bpm[0] != 150 || tr.Bpm[int(race.Segments[1].StartOffsetSeconds)/5+2] != 180 {
+		t.Errorf("trace run %d station %d", tr.Bpm[0], tr.Bpm[int(race.Segments[1].StartOffsetSeconds)/5+2])
 	}
 }
 
