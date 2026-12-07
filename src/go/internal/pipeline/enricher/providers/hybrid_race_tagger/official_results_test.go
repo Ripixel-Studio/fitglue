@@ -532,8 +532,8 @@ func TestCalendarRaceDivision(t *testing.T) {
 	}
 	for _, c := range cases {
 		cal := calendarServer(t, excelEvent(c.title))
-		ev, div, ok := calendarRace(context.Background(), ical.NewReader(cal.Client()), cal.URL, garminRace(excelWatchStart, 86*60+17), c.gender)
-		if !ok || ev == nil {
+		ev, div, ok, err := calendarRace(context.Background(), ical.NewReader(cal.Client()), cal.URL, garminRace(excelWatchStart, 86*60+17), c.gender)
+		if err != nil || !ok || ev == nil {
 			t.Errorf("%q: not a race", c.title)
 			continue
 		}
@@ -543,7 +543,7 @@ func TestCalendarRaceDivision(t *testing.T) {
 	}
 	// A relay leg is not a whole race: not taken.
 	cal := calendarServer(t, excelEvent("Hyrox London ExCEL - Relay"))
-	if _, _, ok := calendarRace(context.Background(), ical.NewReader(cal.Client()), cal.URL, garminRace(excelWatchStart, 86*60+17), "men"); ok {
+	if _, _, ok, _ := calendarRace(context.Background(), ical.NewReader(cal.Client()), cal.URL, garminRace(excelWatchStart, 86*60+17), "men"); ok {
 		t.Error("relay taken as a race")
 	}
 }
@@ -575,5 +575,128 @@ func TestRaceStartUsesGunOnlyNearWatchStart(t *testing.T) {
 	summer := timestamppb.New(time.Date(2026, 6, 6, 8, 0, 10, 0, time.UTC)) // 09:00:10 BST
 	if got := raceStart(summer, "09:00:15").AsTime(); !got.Equal(time.Date(2026, 6, 6, 8, 0, 15, 0, time.UTC)) {
 		t.Errorf("BST: %v", got)
+	}
+}
+
+// James's real Garmin Hyrox recording is sport=running/indoor_running ("Indoor Track") and
+// reaches FitGlue as a Strava Run: the calendar decides, not the type.
+func TestCalendarRaceRunTypeResultReady(t *testing.T) {
+	for _, typ := range []pbactivity.ActivityType{
+		pbactivity.ActivityType_ACTIVITY_TYPE_RUN,
+		pbactivity.ActivityType_ACTIVITY_TYPE_VIRTUAL_RUN,
+		pbactivity.ActivityType_ACTIVITY_TYPE_TRAIL_RUN,
+	} {
+		t.Run(typ.String(), func(t *testing.T) {
+			f := newOfficialFixture(t, true, excelEvent("Hyrox London ExCEL - Singles"))
+			a := garminRace(excelWatchStart, 86*60+17)
+			a.Type = typ
+			a.Name = "Indoor Track"
+			res, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertOfficialResult(t, a, res)
+		})
+	}
+}
+
+// A run that is no Hyrox race stays untouched, even with the calendar configured.
+func TestOrdinaryRunUntouched(t *testing.T) {
+	f := newOfficialFixture(t, true, excelEvent("Dentist"))
+	a := garminRace(excelWatchStart, 40*60)
+	a.Type = pbactivity.ActivityType_ACTIVITY_TYPE_RUN
+	a.Name = "Morning Run"
+	res, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Metadata["reason"] != "not_hybrid_race_candidate" || res.Description != "" || res.Name != "" {
+		t.Errorf("ordinary run changed: %+v", res)
+	}
+	if n := atomic.LoadInt32(&f.reqs); n != 0 || len(f.created) != 0 {
+		t.Errorf("%d results requests, %d pending inputs", n, len(f.created))
+	}
+}
+
+// A calendar race recorded with no laps at all still goes on the official path.
+func TestCalendarRaceNoLaps(t *testing.T) {
+	f := newOfficialFixture(t, true, excelEvent("Hyrox London ExCEL - Singles"))
+	a := garminRace(excelWatchStart, 86*60+17)
+	a.Type = pbactivity.ActivityType_ACTIVITY_TYPE_RUN
+	a.Sessions[0].Laps = nil
+	res, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Name != excelTitle {
+		t.Errorf("name %q, metadata %+v", res.Name, res.Metadata)
+	}
+}
+
+func rateLimitedCalendar(t *testing.T, retryAfter string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A rate-limited (or failing) race calendar retries the activity later, never prompts.
+func TestCalendarFeedErrorRetries(t *testing.T) {
+	for _, c := range []struct {
+		name, retryAfter string
+		want             time.Duration
+	}{
+		{"retry-after", "120", 120 * time.Second},
+		{"no retry-after", "", ical.DefaultRateLimitBackoff},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newOfficialFixture(t, true)
+			cal := rateLimitedCalendar(t, c.retryAfter)
+			f.p.ical = ical.NewReader(cal.Client())
+			f.inputs["race_calendar_url"] = cal.URL
+			a := garminRace(excelWatchStart, 86*60+17)
+			a.Type = pbactivity.ActivityType_ACTIVITY_TYPE_RUN
+			_, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false)
+			var re *providers.RetryableError
+			if !errors.As(err, &re) {
+				t.Fatalf("want RetryableError, got %v", err)
+			}
+			if re.RetryAfter != c.want {
+				t.Errorf("retry after %v, want %v", re.RetryAfter, c.want)
+			}
+			if n := atomic.LoadInt32(&f.reqs); n != 0 || len(f.created) != 0 {
+				t.Errorf("%d results requests, %d pending inputs", n, len(f.created))
+			}
+		})
+	}
+	// A plain fetch error (unreachable feed) retries too, with the default backoff.
+	f := newOfficialFixture(t, true)
+	f.inputs["race_calendar_url"] = "http://127.0.0.1:1/feed.ics"
+	a := garminRace(excelWatchStart, 86*60+17)
+	_, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false)
+	var re *providers.RetryableError
+	if !errors.As(err, &re) || re.RetryAfter != ical.DefaultRateLimitBackoff {
+		t.Errorf("unreachable feed: %v", err)
+	}
+}
+
+// On the last attempt (doNotRetry) a feed error falls back to today's path.
+func TestCalendarFeedErrorDoNotRetryFallsBack(t *testing.T) {
+	f := newOfficialFixture(t, true)
+	cal := rateLimitedCalendar(t, "")
+	f.p.ical = ical.NewReader(cal.Client())
+	f.inputs["race_calendar_url"] = cal.URL
+	a := garminRace(excelWatchStart, 86*60+17)
+	res, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, true)
+	if err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	if res.Metadata["reason"] != "not_hybrid_race_candidate" {
+		t.Errorf("want today's skip, got %+v", res.Metadata)
 	}
 }

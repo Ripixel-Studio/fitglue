@@ -150,25 +150,25 @@ func activityWindow(a *pbactivity.StandardizedActivity) (time.Time, time.Time, b
 // activity overlaps by calendarMinOverlap. The division comes from the title (Singles /
 // Open → open, Pro, Doubles, Pro Doubles, Mixed Doubles), with gender ("men"/"women",
 // results_gender) when the title names none. A relay is not taken: a relay leg is not a
-// whole race, and its result is the team's. A feed error is logged and means no race.
-func calendarRace(ctx context.Context, r *ical.Reader, url string, a *pbactivity.StandardizedActivity, gender string) (*ical.Event, hyrox.Division, bool) {
+// whole race, and its result is the team's. A feed error (*ical.RateLimitError on a
+// 429/503) is returned for the caller to retry.
+func calendarRace(ctx context.Context, r *ical.Reader, url string, a *pbactivity.StandardizedActivity, gender string) (*ical.Event, hyrox.Division, bool, error) {
 	start, end, ok := activityWindow(a)
 	if !ok || url == "" {
-		return nil, hyrox.Division{}, false
+		return nil, hyrox.Division{}, false, nil
 	}
 	events, err := r.Overlapping(ctx, url, start, end, calendarMinOverlap)
 	if err != nil {
-		slog.Default().Warn("hybrid_race_tagger: race calendar unavailable", "error", err)
-		return nil, hyrox.Division{}, false
+		return nil, hyrox.Division{}, false, err
 	}
 	for i := range events {
 		ev := events[i]
 		if !isHyroxRaceTitle(ev.Summary) || titleWords(ev.Summary)["relay"] {
 			continue
 		}
-		return &ev, divisionFromTitle(ev.Summary, gender), true
+		return &ev, divisionFromTitle(ev.Summary, gender), true, nil
 	}
-	return nil, hyrox.Division{}, false
+	return nil, hyrox.Division{}, false, nil
 }
 
 // divisionFromTitle reads the division words of an event title; a title without a
@@ -399,11 +399,16 @@ func (p *HybridRaceTaggerProvider) officialResume(activity *pbactivity.Standardi
 	return p.applyOfficial(activity, div, in.InputData)
 }
 
-// calendarCandidate: only a hybrid-looking activity, or a workout/class the watch
-// recorded (Garmin's one-lap Hyrox), is looked up on the calendar.
+// calendarCandidate: a hybrid-looking activity, a workout/class, or any run is looked up
+// on the calendar. Runs matter: Garmin records a Hyrox as running/indoor_running ("Indoor
+// Track"), which reaches FitGlue as a Strava Run. Only a matching Hyrox race event changes
+// anything, so ordinary runs are untouched (the feed is cached for 5 min).
 func calendarCandidate(a *pbactivity.StandardizedActivity) bool {
 	switch a.Type {
-	case pbactivity.ActivityType_ACTIVITY_TYPE_WORKOUT,
+	case pbactivity.ActivityType_ACTIVITY_TYPE_RUN,
+		pbactivity.ActivityType_ACTIVITY_TYPE_TRAIL_RUN,
+		pbactivity.ActivityType_ACTIVITY_TYPE_VIRTUAL_RUN,
+		pbactivity.ActivityType_ACTIVITY_TYPE_WORKOUT,
 		pbactivity.ActivityType_ACTIVITY_TYPE_CROSSFIT,
 		pbactivity.ActivityType_ACTIVITY_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING:
 		return true
@@ -413,7 +418,10 @@ func calendarCandidate(a *pbactivity.StandardizedActivity) bool {
 
 // enrichCalendarRace handles an activity that records a Hyrox race on the calendar.
 // handled is false when there is no such race (or it is not configured): today's path.
-func (p *HybridRaceTaggerProvider) enrichCalendarRace(ctx context.Context, logger *slog.Logger, activity *pbactivity.StandardizedActivity, usr *user.Record, inputs map[string]string) (*providers.EnrichmentResult, bool, error) {
+// A calendar feed error retries the activity later (RetryableError, the feed's
+// Retry-After or ical.DefaultRateLimitBackoff); on the last attempt (doNotRetry) it falls
+// back to today's path.
+func (p *HybridRaceTaggerProvider) enrichCalendarRace(ctx context.Context, logger *slog.Logger, activity *pbactivity.StandardizedActivity, usr *user.Record, inputs map[string]string, doNotRetry bool) (*providers.EnrichmentResult, bool, error) {
 	url := strings.TrimSpace(inputs[configRaceCalendarURL])
 	if url == "" || !calendarCandidate(activity) {
 		return nil, false, nil
@@ -424,7 +432,20 @@ func (p *HybridRaceTaggerProvider) enrichCalendarRace(ctx context.Context, logge
 		logger.Warn("hybrid_race_tagger: race_calendar_url set without results_name (\"Surname|Firstname\"); calendar races off")
 		return nil, false, nil
 	}
-	ev, div, ok := calendarRace(ctx, p.icalReader(), url, activity, inputs[configResultsGender])
+	ev, div, ok, err := calendarRace(ctx, p.icalReader(), url, activity, inputs[configResultsGender])
+	if err != nil {
+		if doNotRetry {
+			logger.Warn("hybrid_race_tagger: race calendar unavailable on the last attempt; not a calendar race", "error", err)
+			return nil, false, nil
+		}
+		after := ical.DefaultRateLimitBackoff
+		var rl *ical.RateLimitError
+		if errors.As(err, &rl) && rl.RetryAfter > 0 {
+			after = rl.RetryAfter
+		}
+		logger.Warn("hybrid_race_tagger: race calendar unavailable; retrying", "error", err, "retry_after", after)
+		return nil, true, providers.NewRetryableError(err, after, "race calendar unavailable")
+	}
 	if !ok {
 		return nil, false, nil
 	}

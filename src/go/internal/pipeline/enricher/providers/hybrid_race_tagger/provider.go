@@ -326,6 +326,17 @@ func (p *HybridRaceTaggerProvider) Enrich(ctx context.Context, logger *slog.Logg
 	// Official splits in the description (ROXFIT) stand in for laps, so an activity with
 	// a split block but no laps is still taggable.
 	_, hasOfficialSplits := parseOfficialSplits(activity.Description)
+
+	// A Hyrox race on the race calendar takes the official result (now, or when it is
+	// posted) and never raises the race-selection prompt. It needs no laps (the official
+	// splits replace them). Old races whose description already carries official splits
+	// (ROXFIT) stay on the path below.
+	if len(activity.Sessions) > 0 && !hasOfficialSplits {
+		if res, handled, err := p.enrichCalendarRace(ctx, logger, activity, user, inputs, doNotRetry); handled {
+			return res, err
+		}
+	}
+
 	if len(activity.Sessions) == 0 || (len(activity.Sessions[0].Laps) == 0 && !hasOfficialSplits) {
 		logger.Info("hybrid_race_tagger: no laps to tag")
 		return &providers.EnrichmentResult{
@@ -334,15 +345,6 @@ func (p *HybridRaceTaggerProvider) Enrich(ctx context.Context, logger *slog.Logg
 				"reason": "no_laps",
 			},
 		}, nil
-	}
-
-	// A Hyrox race on the race calendar takes the official result (now, or when it is
-	// posted) and never raises the race-selection prompt. Old races whose description
-	// already carries official splits (ROXFIT) stay on the path below.
-	if !hasOfficialSplits {
-		if res, handled, err := p.enrichCalendarRace(ctx, logger, activity, user, inputs); handled {
-			return res, err
-		}
 	}
 
 	// A configured keyword is as explicit as the built-in keyword override: apply the
