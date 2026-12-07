@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +20,7 @@ const (
 	defaultBase = "https://results.hyrox.com"
 	userAgent   = "FitGlue-Hyrox-Results/1.0 (+https://fitglue.tech)"
 	startWindow = 15 * time.Minute
+	maxDetails  = 3 // detail pages fetched per lookup
 )
 
 // Client looks results up on the official Hyrox results site.
@@ -191,53 +191,64 @@ func (c *Client) findInGroup(ctx context.Context, season string, g Group, q Quer
 	if err != nil {
 		return nil, err
 	}
-	for _, dvn := range matchDivisions(divs, q.DivisionPrefix, day) {
-		sv := url.Values{}
-		sv.Set("pid", "list")
-		sv.Set("pidp", "start")
-		sv.Set("event_main_group", g.Name)
-		sv.Set("event", dvn.Code)
-		sv.Set("search[name]", q.Surname)
-		sv.Set("search[firstname]", q.Firstname)
-		sv.Set("num_results", "50")
-		lb, err := c.get(ctx, sbase+"?"+sv.Encode())
+	// Request budget: one division (the first match) and a few details.
+	matched := matchDivisions(divs, q.DivisionPrefix, day)
+	if len(matched) == 0 {
+		return nil, ErrNotPosted
+	}
+	dvn := matched[0]
+	sv := url.Values{}
+	sv.Set("pid", "list")
+	sv.Set("pidp", "start")
+	sv.Set("event_main_group", g.Name)
+	sv.Set("event", dvn.Code)
+	sv.Set("search[name]", q.Surname)
+	sv.Set("search[firstname]", q.Firstname)
+	sv.Set("num_results", "50")
+	lb, err := c.get(ctx, sbase+"?"+sv.Encode())
+	if err != nil {
+		if isNotFound(err) {
+			return nil, ErrNotPosted
+		}
+		return nil, err
+	}
+	hits := ParseSearch(lb)
+	if len(hits) > maxDetails {
+		hits = hits[:maxDetails]
+	}
+	var best *Result
+	var bestDiff time.Duration
+	for _, h := range hits {
+		ev := h.Event
+		if ev == "" {
+			ev = dvn.Code
+		}
+		u := sbase + "?content=detail&idp=" + url.QueryEscape(h.IDP) + "&event=" + url.QueryEscape(ev) + "&lang=EN_CAP"
+		db, err := c.get(ctx, u)
 		if err != nil {
 			if isNotFound(err) {
 				continue
 			}
 			return nil, err
 		}
-		hits := ParseSearch(lb)
-		sort.SliceStable(hits, func(i, j int) bool { return hits[i].IDP < hits[j].IDP })
-		for _, h := range hits {
-			ev := h.Event
-			if ev == "" {
-				ev = dvn.Code
+		r, err := ParseDetail(db)
+		if err != nil {
+			if errors.Is(err, ErrUnparseable) {
+				continue // DNF or not complete yet
 			}
-			u := sbase + "?content=detail&idp=" + url.QueryEscape(h.IDP) + "&event=" + url.QueryEscape(ev) + "&lang=EN_CAP"
-			db, err := c.get(ctx, u)
-			if err != nil {
-				if isNotFound(err) {
-					continue
-				}
-				return nil, err
-			}
-			r, err := ParseDetail(db)
-			if err != nil {
-				if errors.Is(err, ErrUnparseable) {
-					continue // DNF or not complete yet
-				}
-				return nil, err
-			}
-			diff := r.StartClock - startClock
-			if diff < 0 {
-				diff = -diff
-			}
-			if diff <= startWindow {
-				r.URL = u
-				return r, nil
-			}
+			return nil, err
+		}
+		diff := r.StartClock - startClock
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff <= startWindow && (best == nil || diff < bestDiff) {
+			r.URL = u
+			best, bestDiff = r, diff
 		}
 	}
-	return nil, ErrNotPosted
+	if best == nil {
+		return nil, ErrNotPosted
+	}
+	return best, nil
 }

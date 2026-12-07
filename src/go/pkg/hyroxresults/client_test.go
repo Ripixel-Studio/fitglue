@@ -3,8 +3,10 @@ package hyroxresults
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,9 +14,13 @@ import (
 )
 
 type srvOpts struct {
-	search string // fixture name for search
-	status int    // if set, search returns this status
-	reqs   *int32
+	search     string // fixture name for search
+	searchBody []byte // overrides search
+	status     int    // if set, search returns this status
+	reqs       *int32
+	// shifts maps idp -> minutes added to the replay time of day; when set,
+	// any idp in it is served (others 404).
+	shifts map[string]int
 }
 
 // newServer serves the fixtures under both /season-9/ and /season-8/.
@@ -25,6 +31,9 @@ func newServer(t *testing.T, o srvOpts) *httptest.Server {
 	}
 	s9, s8 := fixture(t, "season9_index.html"), fixture(t, "season8_index.html")
 	div, search, detail := fixture(t, "divisions.json"), fixture(t, o.search), fixture(t, "detail.html")
+	if o.searchBody != nil {
+		search = o.searchBody
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if o.reqs != nil {
 			atomic.AddInt32(o.reqs, 1)
@@ -44,6 +53,15 @@ func newServer(t *testing.T, o srvOpts) *httptest.Server {
 				}
 				w.Write(div)
 			case q.Get("content") == "detail":
+				if o.shifts != nil {
+					h, ok := o.shifts[q.Get("idp")]
+					if !ok {
+						http.NotFound(w, r)
+						return
+					}
+					w.Write(shiftDay(detail, h))
+					return
+				}
 				if q.Get("idp") != "LR3MS4JI5E0B8D" {
 					t.Errorf("idp %q", q.Get("idp"))
 				}
@@ -65,6 +83,33 @@ func newServer(t *testing.T, o srvOpts) *httptest.Server {
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+var reTimeDay = regexp.MustCompile(`(<td class="time_day">)(\d\d):(\d\d)(:\d\d)`)
+
+// shiftDay moves every replay time of day by m minutes (so StartClock moves too).
+func shiftDay(b []byte, m int) []byte {
+	return reTimeDay.ReplaceAllFunc(b, func(x []byte) []byte {
+		p := reTimeDay.FindSubmatch(x)
+		mins := ((int(p[2][0]-'0')*10+int(p[2][1]-'0'))*60 + int(p[3][0]-'0')*10 + int(p[3][1]-'0') + m + 1440) % 1440
+		return []byte(fmt.Sprintf("%s%02d:%02d%s", p[1], mins/60, mins%60, p[4]))
+	})
+}
+
+// multiSearch duplicates the one hit into n King, James rows (idps A0.., first is the real one).
+func multiSearch(t *testing.T, idps []string) []byte {
+	t.Helper()
+	b := string(fixture(t, "list_search.html"))
+	re := regexp.MustCompile(`<h4 class=" list-field type-fullname"><a href="[^"]*idp=LR3MS4JI5E0B8D[^"]*">[^<]*</a></h4>`)
+	m := re.FindString(b)
+	if m == "" {
+		t.Fatal("no hit anchor")
+	}
+	var all string
+	for _, id := range idps {
+		all += strings.ReplaceAll(m, "LR3MS4JI5E0B8D", id)
+	}
+	return []byte(strings.Replace(b, m, all, 1))
 }
 
 func baseQuery() Query {
@@ -162,5 +207,38 @@ func TestPickDivision(t *testing.T) {
 	got := matchDivisions(divs, "H_", time.Thursday)
 	if len(got) != 1 || got[0].Code != "H_X1" {
 		t.Fatalf("%v", got)
+	}
+}
+
+func TestFindAmbiguousNamePicksClosestStart(t *testing.T) {
+	// Four "King, James" hits; only the first three are fetched. A starts
+	// 2 h late, B 10 min late, C 2 min late (closest), D would be exact but is
+	// past the detail cap.
+	body := multiSearch(t, []string{"A", "B", "C", "D"})
+	var n int32
+	srv := newServer(t, srvOpts{searchBody: body, reqs: &n, shifts: map[string]int{"A": 120, "B": 10, "C": 2, "D": 0}})
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL}
+	r, err := c.Find(context.Background(), baseQuery())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.URL, "idp=C") {
+		t.Fatalf("want closest hit C, got %q", r.URL)
+	}
+	if n != 7 {
+		t.Fatalf("%d requests, want 7 (base, index, divisions, search, 3 details)", n)
+	}
+}
+
+func TestFindAmbiguousNameNoneWithin15(t *testing.T) {
+	body := multiSearch(t, []string{"A", "B", "C"})
+	var n int32
+	srv := newServer(t, srvOpts{searchBody: body, reqs: &n, shifts: map[string]int{"A": 120, "B": -120, "C": 20}})
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL}
+	if _, err := c.Find(context.Background(), baseQuery()); !errors.Is(err, ErrNotPosted) {
+		t.Fatalf("err %v", err)
+	}
+	if n > 7 {
+		t.Fatalf("%d requests", n)
 	}
 }
