@@ -36,7 +36,21 @@ type Race struct {
 	StartsApprox bool          `json:"startsEstimated"`
 	HasHeartRate bool          `json:"hasHeartRate"`
 	Segments     []RaceSegment `json:"segments"`
+	// HrTrace is the race's heart rate at a fixed step from the session start to the end
+	// of the last segment, read from the full record stream: fine enough to draw each
+	// run and station on its own (the 120-bucket series puts ~3 points on a Farmers Carry).
+	HrTrace *RaceHrTrace `json:"hrTrace,omitempty"`
 }
+
+// RaceHrTrace is the mean heart rate of each StepSeconds bucket from the session start;
+// 0 where the bucket has no sample.
+type RaceHrTrace struct {
+	StepSeconds int   `json:"stepSeconds"`
+	Bpm         []int `json:"bpm"`
+}
+
+// raceHrStep is the HR trace's bucket width: ~1,000 numbers for a 1h25 race.
+const raceHrStep = 5
 
 // RaceDivision names the division (pkg/hyrox keys) and how it was read.
 type RaceDivision struct {
@@ -277,7 +291,49 @@ func DeriveRace(sc *pbactivity.ShowcasedActivity, siblings ...*pbactivity.Showca
 		}
 		race.Segments = append(race.Segments, rs)
 	}
+	if race.HasHeartRate {
+		last := segs[len(segs)-1]
+		race.HrTrace = hrTrace(records, start, last.offset+last.Seconds, raceHrStep)
+	}
 	return race
+}
+
+// hrTrace is the mean HR of each step-second bucket in [start, start+seconds); nil when
+// no bucket has a sample.
+func hrTrace(records []*pbactivity.Record, start time.Time, seconds float64, step int) *RaceHrTrace {
+	n := int(math.Ceil(seconds / float64(step)))
+	if n <= 0 || start.IsZero() {
+		return nil
+	}
+	sums := make([]float64, n)
+	counts := make([]int, n)
+	for _, r := range records {
+		if r.HeartRate <= 0 {
+			continue
+		}
+		d := r.Timestamp.AsTime().Sub(start).Seconds()
+		if d < 0 {
+			continue
+		}
+		i := int(d) / step
+		if i >= n {
+			break
+		}
+		sums[i] += float64(r.HeartRate)
+		counts[i]++
+	}
+	out := &RaceHrTrace{StepSeconds: step, Bpm: make([]int, n)}
+	any := false
+	for i := range sums {
+		if counts[i] > 0 {
+			out.Bpm[i] = int(math.Round(sums[i] / float64(counts[i])))
+			any = true
+		}
+	}
+	if !any {
+		return nil
+	}
+	return out
 }
 
 // descOf is the showcase's description, falling back to the activity data's.
