@@ -153,7 +153,8 @@ var stationSuffix = [8]string{"SkiErg", "Sled Push", "Sled Pull", "Burpee Broad 
 var reRunning = regexp.MustCompile(`^Running ([1-8])$`)
 
 // ParseDetail parses an athlete detail page. All 16 segments, the total and
-// the race replay are required, else ErrUnparseable.
+// the race replay (ending at the Total mat) are required, else ErrUnparseable;
+// a replay row with a missed read is skipped.
 func ParseDetail(detailHTML []byte) (*Result, error) {
 	page := reScript.ReplaceAllString(string(detailHTML), "")
 	summary, replay := page, ""
@@ -227,30 +228,33 @@ func ParseDetail(detailHTML []byte) (*Result, error) {
 		return nil, ErrUnparseable
 	}
 
-	// Race replay: Split | Time Of Day | Time | Diff.
-	var firstDay time.Duration
+	// Race replay: Split | Time Of Day | Time | Diff. A missed chip read shows "–": that
+	// mat is simply absent (the tagger then gives no offsets). The gun's time of day is
+	// the first fully-read mat's time of day less its offset; a "Rox In" first must sit
+	// at Run 1's end.
+	var gun time.Duration
+	haveGun := false
 	for _, m := range reRow.FindAllStringSubmatch(replay, -1) {
 		cells := reCell.FindAllStringSubmatch(m[2], -1)
 		if len(cells) < 2 {
 			continue
 		}
-		day, ok1 := parseClock(text(cells[0][1]))
-		at, ok2 := parseClock(text(cells[1][1]))
-		if !ok1 || !ok2 {
-			return nil, ErrUnparseable
+		at, ok := parseClock(text(cells[1][1]))
+		if !ok {
+			continue
 		}
 		label := text(m[1])
-		if len(r.Mats) == 0 {
-			if label != "Rox In" || at != r.Runs[0] {
-				return nil, ErrUnparseable
-			}
-			firstDay = day
+		if len(r.Mats) == 0 && label == "Rox In" && at != r.Runs[0] {
+			return nil, ErrUnparseable
+		}
+		if day, ok := parseClock(text(cells[0][1])); ok && !haveGun {
+			gun, haveGun = day-at, true
 		}
 		r.Mats = append(r.Mats, Mat{Label: label, At: at})
 	}
-	if n := len(r.Mats); n < 2 || r.Mats[n-1].Label != "Total" || r.Mats[n-1].At != r.Total {
+	if n := len(r.Mats); n < 2 || !haveGun || r.Mats[n-1].Label != "Total" || r.Mats[n-1].At != r.Total {
 		return nil, ErrUnparseable
 	}
-	r.StartClock = firstDay - r.Runs[0]
+	r.StartClock = gun
 	return r, nil
 }

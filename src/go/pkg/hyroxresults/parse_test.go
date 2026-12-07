@@ -144,3 +144,67 @@ func TestParseDetailRejectsBrokenLayout(t *testing.T) {
 		t.Errorf("garbage: err = %v", err)
 	}
 }
+
+// A missed chip read shows as "–" in the replay: that mat is simply absent, the result
+// still parses (the tagger then drops the offsets), while the summary table and the
+// replay's Total stay strict.
+func TestParseDetailSkipsMissedReplayReads(t *testing.T) {
+	src := string(fixture(t, "detail.html"))
+	full, err := ParseDetail([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missed := strings.Replace(src, `<td class="time_day">09:49:44</td>
+<td class="time">00:19:19</td>`, `<td class="time_day">–</td>
+<td class="time">–</td>`, 1)
+	if missed == src {
+		t.Fatal("fixture layout")
+	}
+	r, err := ParseDetail([]byte(missed))
+	if err != nil {
+		t.Fatalf("missed Rox Out read: err = %v", err)
+	}
+	if len(r.Mats) != len(full.Mats)-1 || r.Total != full.Total || r.Runs != full.Runs || r.Stations != full.Stations {
+		t.Errorf("mats %d (want %d), total %v", len(r.Mats), len(full.Mats)-1, r.Total)
+	}
+	for _, m := range r.Mats {
+		if m.At == ms(19, 19) {
+			t.Errorf("missed mat kept: %v", m)
+		}
+	}
+	if r.StartClock != full.StartClock {
+		t.Errorf("start clock %v, want %v", r.StartClock, full.StartClock)
+	}
+
+	// The first read (Rox In) missed: the gun still comes from the next mat.
+	noFirst := strings.Replace(src, `<td class="time_day">09:33:42</td>
+<td class="time">00:03:16</td>`, `<td class="time_day">–</td>
+<td class="time">–</td>`, 1)
+	if noFirst == src {
+		t.Fatal("fixture layout (Rox In)")
+	}
+	r, err = ParseDetail([]byte(noFirst))
+	if err != nil {
+		t.Fatalf("missed first read: err = %v", err)
+	}
+	if r.StartClock != full.StartClock {
+		t.Errorf("start clock %v, want %v", r.StartClock, full.StartClock)
+	}
+
+	// The replay's Total is still required.
+	noTotal := strings.Replace(src, `<td class="time_day">10:56:34</td>
+<td class="time">01:26:08</td>`, `<td class="time_day">–</td>
+<td class="time">–</td>`, 1)
+	if noTotal == src {
+		t.Fatal("fixture layout (Total)")
+	}
+	if _, err := ParseDetail([]byte(noTotal)); !errors.Is(err, ErrUnparseable) {
+		t.Errorf("no Total mat: err = %v", err)
+	}
+	// A summary segment shown as "–" still fails the page.
+	noRun := strings.Replace(src, `>Running 3<`, `>Running 3 (missed)<`, 1)
+	if _, err := ParseDetail([]byte(noRun)); !errors.Is(err, ErrUnparseable) {
+		t.Errorf("summary run missing: err = %v", err)
+	}
+}

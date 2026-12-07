@@ -798,3 +798,21 @@ func TestOfficialFromResult_MissingStationInDropsAllOffsets(t *testing.T) {
 		}
 	}
 }
+
+// A missed chip read on the results page ("–" in the replay) parses, and the result
+// carries its durations without any offsets.
+func TestOfficialFromResult_MissedReplayReadOnThePage(t *testing.T) {
+	src := string(resultsFixture(t, "detail.html"))
+	missed := strings.Replace(src, `<td class="time_day">09:49:44</td>
+<td class="time">00:19:19</td>`, `<td class="time_day">–</td>
+<td class="time">–</td>`, 1)
+	r, err := hyroxresults.ParseDetail([]byte(missed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp, _ := officialFromResult(r)
+	assertExcelDurations(t, sp)
+	if sp.ExactStarts() || sp.Segments[1].HasOffset {
+		t.Errorf("offsets kept after a missed read: %+v", sp.Segments[:3])
+	}
+}
