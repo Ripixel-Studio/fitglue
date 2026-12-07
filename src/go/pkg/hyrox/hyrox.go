@@ -5,6 +5,7 @@
 package hyrox
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -201,6 +202,11 @@ type Segment struct {
 	Label   string // "Run 3", "Sled Push"
 	IsRun   bool
 	Seconds float64 // official duration
+	// StartOffsetSeconds is the segment's start, in seconds from the race start (mat
+	// start). Only meaningful when HasOffset: the official block FitGlue writes carries
+	// "(at h:mm:ss)"; ROXFIT's does not.
+	StartOffsetSeconds float64
+	HasOffset          bool
 }
 
 // Split sources.
@@ -216,6 +222,19 @@ type Splits struct {
 	// FitGlue's own block, whose lap times already include the transitions.
 	RoxzoneSeconds float64
 	Source         string
+}
+
+// ExactStarts reports whether every segment carries an exact start offset.
+func (s Splits) ExactStarts() bool {
+	if len(s.Segments) == 0 {
+		return false
+	}
+	for _, seg := range s.Segments {
+		if !seg.HasOffset {
+			return false
+		}
+	}
+	return true
 }
 
 // RunSeconds and StationSeconds total the two kinds of segment.
@@ -239,6 +258,9 @@ const splitTimesHeader = "split times:"
 // splitLine matches "Label: m:ss" or "Label: h:mm:ss", optionally followed by a
 // parenthetical (FitGlue's "(152kg)", "(100 reps @ 6kg)", "(1.1km)").
 var splitLine = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9 ()']*?)\s*:\s*(\d{1,2}(?::\d{2}){1,2})(?:\s*\(.*\))?$`)
+
+// atOffset reads the optional "(at 3:18)" / "(at 1:16:55)" start offset of a split line.
+var atOffset = regexp.MustCompile(`\(\s*at\s+(\d{1,2}(?::\d{2}){1,2})\s*\)\s*$`)
 
 var runLabel = regexp.MustCompile(`^run\s+(\d+)$`)
 
@@ -277,23 +299,79 @@ func parseOfficial(desc string) (Splits, bool) {
 		if !ok {
 			break
 		}
+		offset, hasOffset := 0.0, false
+		if m := atOffset.FindStringSubmatch(line); m != nil {
+			offset, hasOffset = ParseClock(m[1])
+		}
 		key := strings.ToLower(label)
 		switch {
 		case key == KeyRoxzone:
 			out.RoxzoneSeconds += secs
 		case runLabel.MatchString(key):
 			runs++
-			out.Segments = append(out.Segments, Segment{Key: RunKey(runs), Label: "Run " + strconv.Itoa(runs), IsRun: true, Seconds: secs})
+			out.Segments = append(out.Segments, Segment{Key: RunKey(runs), Label: "Run " + strconv.Itoa(runs), IsRun: true, Seconds: secs, StartOffsetSeconds: offset, HasOffset: hasOffset})
 		default:
 			st := StationKey(label)
 			if st == "" {
 				return out, len(out.Segments) > 0
 			}
 			station, _ := StationByKey(st)
-			out.Segments = append(out.Segments, Segment{Key: st, Label: station.Label, Seconds: secs})
+			out.Segments = append(out.Segments, Segment{Key: st, Label: station.Label, Seconds: secs, StartOffsetSeconds: offset, HasOffset: hasOffset})
 		}
 	}
 	return out, len(out.Segments) > 0
+}
+
+// officialLabels are the split names the official block is written with; each one is
+// read back by StationKey.
+var officialLabels = map[string]string{
+	"skierg": "Ski Erg", "sled_push": "Sled Push", "sled_pull": "Sled Pull",
+	"burpee_broad_jump": "Burpee Broad Jump", "rowing": "Row Erg", "farmers_carry": "Farmers Carry",
+	"sandbag_lunges": "Sandbag Lunge", "wall_balls": "Wall Ball",
+}
+
+func formatClock(secs float64) string {
+	t := int(secs + 0.5)
+	if t >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", t/3600, t%3600/60, t%60)
+	}
+	return fmt.Sprintf("%d:%02d", t/60, t%60)
+}
+
+// FormatOfficialBlock writes the official result in the shape ROXFIT's description block
+// had, plus an exact "(at h:mm:ss)" start offset (seconds from the race start) on every
+// segment that has one. ParseOfficialSplits, OfficialDivision and ParseRanks read it back.
+// Zero ranks and an empty url are left out.
+func FormatOfficialBlock(division string, s Splits, ranks Ranks, url string) string {
+	var b strings.Builder
+	b.WriteString("🏆 Division: " + division + "\n")
+	b.WriteString("⏱️ Split Times:\n")
+	for _, seg := range s.Segments {
+		label := seg.Label
+		if !seg.IsRun {
+			if l, ok := officialLabels[seg.Key]; ok {
+				label = l
+			}
+		}
+		b.WriteString(label + ": " + formatClock(seg.Seconds))
+		if seg.HasOffset {
+			b.WriteString(" (at " + formatClock(seg.StartOffsetSeconds) + ")")
+		}
+		b.WriteString("\n")
+	}
+	if s.RoxzoneSeconds > 0 {
+		b.WriteString("Roxzone: " + formatClock(s.RoxzoneSeconds) + "\n")
+	}
+	if ranks.Overall > 0 {
+		b.WriteString("🏅 Overall Rank: " + strconv.Itoa(ranks.Overall) + "\n")
+	}
+	if ranks.AgeGroup > 0 {
+		b.WriteString("🏅 Age Group Rank: " + strconv.Itoa(ranks.AgeGroup) + "\n")
+	}
+	if url != "" {
+		b.WriteString("🔗 Official result: " + url + "\n")
+	}
+	return b.String()
 }
 
 // fitglueBlockHeader returns the header text of FitGlue's own split block ("Hyrox -
