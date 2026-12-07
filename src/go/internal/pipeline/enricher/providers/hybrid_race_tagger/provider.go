@@ -9,11 +9,14 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/fitglue/server/src/go/internal/pipeline/enricher/providers"
 	"github.com/fitglue/server/src/go/internal/pipeline/enricher/providers/user_input"
 	"github.com/fitglue/server/src/go/pkg/bootstrap"
 	"github.com/fitglue/server/src/go/pkg/hyrox"
+	"github.com/fitglue/server/src/go/pkg/hyroxresults"
+	"github.com/fitglue/server/src/go/pkg/ical"
 	"github.com/fitglue/server/src/go/pkg/title"
 
 	pendinginput "github.com/fitglue/server/src/go/pkg/pending_input"
@@ -33,6 +36,15 @@ func init() {
 // HybridRaceTaggerProvider allows users to tag and merge laps for hybrid races like Hyrox, ATHX.
 type HybridRaceTaggerProvider struct {
 	service *bootstrap.Service
+
+	// ical and results are injected by tests; nil in production, where the defaults
+	// (15 s-timeout HTTP clients) are built once on first use.
+	ical    *ical.Reader
+	results *hyroxresults.Client
+
+	defaultsOnce   sync.Once
+	defaultIcal    *ical.Reader
+	defaultResults *hyroxresults.Client
 }
 
 func (p *HybridRaceTaggerProvider) SetService(s *bootstrap.Service) {
@@ -324,6 +336,15 @@ func (p *HybridRaceTaggerProvider) Enrich(ctx context.Context, logger *slog.Logg
 		}, nil
 	}
 
+	// A Hyrox race on the race calendar takes the official result (now, or when it is
+	// posted) and never raises the race-selection prompt. Old races whose description
+	// already carries official splits (ROXFIT) stay on the path below.
+	if !hasOfficialSplits {
+		if res, handled, err := p.enrichCalendarRace(ctx, logger, activity, user, inputs); handled {
+			return res, err
+		}
+	}
+
 	// A configured keyword is as explicit as the built-in keyword override: apply the
 	// configured preset now, exactly as if the user had submitted it, and never block.
 	if presetID, ok := autoSelection(logger, activity, inputs); ok {
@@ -413,8 +434,13 @@ func (p *HybridRaceTaggerProvider) Enrich(ctx context.Context, logger *slog.Logg
 	}
 }
 
-// EnrichResume is called when the user has completed the pending input
+// EnrichResume is called when a pending input completes: the user's race selection, or
+// (kind official_results) the official result the Hyrox checker found.
 func (p *HybridRaceTaggerProvider) EnrichResume(ctx context.Context, activity *pbactivity.StandardizedActivity, user *user.Record, pendingInput *pbpipeline.PendingInput) (*providers.EnrichmentResult, error) {
+	if pendingInput.ProviderMetadata["kind"] == officialKind {
+		return p.officialResume(activity, pendingInput)
+	}
+
 	selectionJSON := pendingInput.InputData["race_selection"]
 	if selectionJSON == "" {
 		return nil, fmt.Errorf("missing race_selection in pending input")
