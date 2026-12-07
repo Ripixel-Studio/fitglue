@@ -213,19 +213,18 @@ func (u *Uploader) Update(ctx context.Context, payload *pbevents.ActivityPayload
 
 	payloadDesc := payload.Metadata["description"]
 	if existingContent != "" && payloadDesc != "" {
-		sectionHeader := ""
-		for key, val := range payload.Metadata {
-			if strings.HasPrefix(key, "section_header_") {
-				sectionHeader = val
-				break
+		// Every declared section, in key order (map order once picked one at random).
+		merged, replaced := existingContent, false
+		for _, sectionHeader := range description.SectionHeaders(payload.Metadata) {
+			if !description.HasSection(payloadDesc, sectionHeader) {
+				continue
+			}
+			if newSectionContent := description.ExtractSection(payloadDesc, sectionHeader); newSectionContent != "" {
+				merged, replaced = description.ReplaceSection(merged, sectionHeader, newSectionContent), true
 			}
 		}
-
-		if sectionHeader != "" && description.HasSection(payloadDesc, sectionHeader) {
-			newSectionContent := description.ExtractSection(payloadDesc, sectionHeader)
-			if newSectionContent != "" {
-				payload.Metadata["description"] = description.ReplaceSection(existingContent, sectionHeader, newSectionContent)
-			}
+		if replaced {
+			payload.Metadata["description"] = merged
 		}
 	}
 

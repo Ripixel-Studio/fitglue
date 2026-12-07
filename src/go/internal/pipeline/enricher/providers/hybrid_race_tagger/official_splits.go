@@ -31,10 +31,12 @@ func parseOfficialSplits(desc string) (hyrox.Splits, bool) {
 }
 
 // stationsFromOfficialSplits builds station results and strength sets from official
-// splits, taking weights/reps/distances/icons from the preset. Segment start times are
-// laid out from the session start: each split runs back to back, with the aggregate
-// Roxzone time spread evenly across the transitions between them (ROXFIT only reports a
-// total, so per-transition placement is an approximation; durations are exact).
+// splits, taking weights/reps/distances/icons from the preset. When every split carries
+// an exact start offset (the official block FitGlue writes) segments start at
+// sessionStart + offset. Otherwise (ROXFIT) they are laid out from the session start back
+// to back, with the aggregate Roxzone time spread evenly across the transitions between
+// them (ROXFIT only reports a total, so per-transition placement is an approximation;
+// durations are exact).
 func stationsFromOfficialSplits(official hyrox.Splits, preset RacePreset, sessionStart *timestamppb.Timestamp) ([]StationResult, []*pbactivity.StrengthSet) {
 	var runStation *Station
 	byKey := make(map[string]Station, len(preset.Stations))
@@ -58,6 +60,9 @@ func stationsFromOfficialSplits(official hyrox.Splits, preset RacePreset, sessio
 	if sessionStart != nil {
 		cursor = sessionStart.AsTime()
 	}
+	// The block FitGlue writes from the results site carries each segment's exact start
+	// ("(at 9:43)"): use it, so per-segment HR is exact and Roxzone falls where it was.
+	start, exact := cursor, official.ExactStarts()
 
 	results := make([]StationResult, 0, len(official.Segments))
 	sets := make([]*pbactivity.StrengthSet, 0, len(official.Segments))
@@ -82,6 +87,9 @@ func stationsFromOfficialSplits(official hyrox.Splits, preset RacePreset, sessio
 
 		if i > 0 {
 			cursor = cursor.Add(time.Duration(gap * float64(time.Second)))
+		}
+		if exact {
+			cursor = start.Add(time.Duration(sp.StartOffsetSeconds * float64(time.Second)))
 		}
 		var startTS *timestamppb.Timestamp
 		if sessionStart != nil {

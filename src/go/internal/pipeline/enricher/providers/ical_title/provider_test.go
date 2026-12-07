@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fitglue/server/src/go/internal/pipeline/enricher/providers"
+	"github.com/fitglue/server/src/go/pkg/ical"
 	pbactivity "github.com/fitglue/server/src/go/pkg/types/pb/models/activity"
 	pbplugin "github.com/fitglue/server/src/go/pkg/types/pb/models/plugin"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -96,7 +97,7 @@ func TestName(t *testing.T) {
 func TestNoURL(t *testing.T) {
 	p := NewICalTitle()
 	act := newTestActivity(time.Now(), 3600)
-	result, err := p.enrich(context.Background(), slog.Default(), act, map[string]string{}, p.httpClient, false)
+	result, err := p.enrich(context.Background(), slog.Default(), act, map[string]string{}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,8 +413,8 @@ func TestRateLimitWithoutRetryAfterUsesDefault(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected *providers.RetryableError, got %T: %v", err, err)
 	}
-	if retryErr.RetryAfter != defaultRateLimitBackoff {
-		t.Errorf("expected default back-off %v, got %v", defaultRateLimitBackoff, retryErr.RetryAfter)
+	if retryErr.RetryAfter != ical.DefaultRateLimitBackoff {
+		t.Errorf("expected default back-off %v, got %v", ical.DefaultRateLimitBackoff, retryErr.RetryAfter)
 	}
 }
 
@@ -453,8 +454,8 @@ func TestSendsDescriptiveUserAgent(t *testing.T) {
 	if gotUA == "" || strings.HasPrefix(gotUA, "Go-http-client") {
 		t.Errorf("expected a descriptive User-Agent, got %q", gotUA)
 	}
-	if gotUA != userAgent {
-		t.Errorf("expected User-Agent %q, got %q", userAgent, gotUA)
+	if gotUA != ical.UserAgent {
+		t.Errorf("expected User-Agent %q, got %q", ical.UserAgent, gotUA)
 	}
 }
 
@@ -692,5 +693,13 @@ func TestExdateDoesNotBlockOtherOccurrences(t *testing.T) {
 	}
 	if result.Name != "Bootcamp Class" {
 		t.Errorf("expected %q, got %q", "Bootcamp Class", result.Name)
+	}
+}
+
+// In production (no client injected) ical_title reads through the process-wide reader the
+// Hyrox tagger shares, so one feed is fetched once per cache window.
+func TestProductionReaderIsShared(t *testing.T) {
+	if got := NewICalTitle().readerFor(nil); got != ical.Default() {
+		t.Fatal("ical_title builds its own reader")
 	}
 }

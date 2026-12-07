@@ -409,3 +409,32 @@ func TestMergeDescription_MultiParagraphAISummaryStaysBelowHisWords(t *testing.T
 		t.Fatalf("destination text kept, old AI dropped; got:\n%s", got)
 	}
 }
+
+// TestMergeDescription_SeveralSectionHeaders: with more than one section_header_*
+// in the metadata (hDrop and the Hyrox official results both resolving on one
+// activity), every section present remotely is replaced. Map order once picked
+// one header at random, and when it picked hDrop the official results stayed
+// "waiting for HYROX to publish…" forever.
+func TestMergeDescription_SeveralSectionHeaders(t *testing.T) {
+	existing := "Race day\n\n💧 hDrop Sweat Analysis:\nold sweat\n\n⏱️ Official results: waiting for HYROX to publish…\n\nPosted via FitGlue 💪"
+	payload := "Race day\n\n💧 hDrop Sweat Analysis:\n1.2 L lost\n\n⏱️ Official results:\nRun 1: 3:16 (at 0:00)\n\nPosted via FitGlue 💪"
+	meta := map[string]string{
+		"section_header_hdrop":              "💧 hDrop Sweat Analysis:",
+		"section_header_hybrid_race_tagger": "⏱️ Official results:",
+		"section_header_a":                  "🧪 Not There:",
+		"section_header_z":                  "🧫 Also Not There:",
+	}
+	want := "Race day\n\n💧 hDrop Sweat Analysis:\n1.2 L lost\n\n⏱️ Official results:\nRun 1: 3:16 (at 0:00)\n\nPosted via FitGlue 💪"
+	for i := 0; i < 200; i++ {
+		if got := MergeDescription(existing, payload, meta); got != want {
+			t.Fatalf("run %d: MergeDescription() = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestSectionHeaders_Sorted(t *testing.T) {
+	got := SectionHeaders(map[string]string{"section_header_b": "B:", "x": "no", "section_header_a": "A:", "section_header_c": ""})
+	if len(got) != 2 || got[0] != "A:" || got[1] != "B:" {
+		t.Fatalf("SectionHeaders() = %q", got)
+	}
+}

@@ -1,6 +1,8 @@
 package hyrox
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -224,5 +226,51 @@ func TestIsSimulationAndStationKey(t *testing.T) {
 		if got := StationKey(in); got != want {
 			t.Errorf("StationKey(%q) = %q want %q", in, got, want)
 		}
+	}
+}
+
+func TestFormatOfficialRoundTrip(t *testing.T) {
+	durs := []float64{196, 288, 226, 219, 233, 271, 239, 354, 235, 306, 224, 100, 235, 270, 338, 554}
+	offs := []float64{0, 198, 583, 823, 1159, 1415, 1816, 2098, 2537, 2855, 3195, 3524, 3640, 3985, 4278, 4615}
+	var s Splits
+	s.RoxzoneSeconds = 888
+	runs := 0
+	for i := range durs {
+		seg := Segment{Seconds: durs[i], StartOffsetSeconds: offs[i], HasOffset: true}
+		if i%2 == 0 {
+			runs++
+			seg.Key, seg.Label, seg.IsRun = RunKey(runs), "Run "+strconv.Itoa(runs), true
+		} else {
+			st := Stations[i/2]
+			seg.Key, seg.Label = st.Key, st.Label
+		}
+		s.Segments = append(s.Segments, seg)
+	}
+	text := FormatOfficialBlock("Open Men", s, Ranks{Overall: 765, AgeGroup: 184}, "https://example.test/r")
+	for _, want := range []string{"Run 1: 3:16 (at 0:00)\n", "Ski Erg: 4:48 (at 3:18)\n", "Wall Ball: 9:14 (at 1:16:55)\n", "Roxzone: 14:48\n", "🏅 Overall Rank: 765\n", "🏅 Age Group Rank: 184\n", "🔗 Official result: https://example.test/r"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in\n%s", want, text)
+		}
+	}
+	got, ok := ParseOfficialSplits(text)
+	if !ok || !got.ExactStarts() || got.RoxzoneSeconds != 888 || len(got.Segments) != 16 {
+		t.Fatalf("parse ok=%v exact=%v rox=%v n=%d", ok, got.ExactStarts(), got.RoxzoneSeconds, len(got.Segments))
+	}
+	for i, seg := range got.Segments {
+		if seg.Seconds != durs[i] || seg.StartOffsetSeconds != offs[i] {
+			t.Errorf("seg %d = %+v", i, seg)
+		}
+	}
+	if d := OfficialDivision(text); d != "Open Men" {
+		t.Errorf("division %q", d)
+	}
+	if d, ok := ParseDivision("Open Men"); !ok || d.PresetID != "hyrox_men_open" {
+		t.Errorf("ParseDivision = %+v", d)
+	}
+	if r := ParseRanks(text); r.Overall != 765 || r.AgeGroup != 184 {
+		t.Errorf("ranks %+v", r)
+	}
+	if rs, _ := ParseSplits(roxfitSolo); rs.ExactStarts() {
+		t.Error("ROXFIT must not have exact starts")
 	}
 }
