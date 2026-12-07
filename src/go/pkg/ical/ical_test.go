@@ -70,3 +70,11 @@ func TestRateLimitError(t *testing.T) {
 		t.Fatalf("want RateLimitError 2m, got %v", err)
 	}
 }
+
+// Every enricher reading a feed shares Default's cache: ical_title and the Hyrox
+// tagger once each fetched the Fitness Events feed per activity (more 429s).
+func TestDefaultIsOneReader(t *testing.T) {
+	if Default() == nil || Default() != Default() {
+		t.Fatal("Default() is not one process-wide reader")
+	}
+}

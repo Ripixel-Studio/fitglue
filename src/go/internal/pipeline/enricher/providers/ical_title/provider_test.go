@@ -97,7 +97,7 @@ func TestName(t *testing.T) {
 func TestNoURL(t *testing.T) {
 	p := NewICalTitle()
 	act := newTestActivity(time.Now(), 3600)
-	result, err := p.enrich(context.Background(), slog.Default(), act, map[string]string{}, p.httpClient, false)
+	result, err := p.enrich(context.Background(), slog.Default(), act, map[string]string{}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,5 +693,13 @@ func TestExdateDoesNotBlockOtherOccurrences(t *testing.T) {
 	}
 	if result.Name != "Bootcamp Class" {
 		t.Errorf("expected %q, got %q", "Bootcamp Class", result.Name)
+	}
+}
+
+// In production (no client injected) ical_title reads through the process-wide reader the
+// Hyrox tagger shares, so one feed is fetched once per cache window.
+func TestProductionReaderIsShared(t *testing.T) {
+	if got := NewICalTitle().readerFor(nil); got != ical.Default() {
+		t.Fatal("ical_title builds its own reader")
 	}
 }

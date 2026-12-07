@@ -816,3 +816,11 @@ func TestOfficialFromResult_MissedReplayReadOnThePage(t *testing.T) {
 		t.Errorf("offsets kept after a missed read: %+v", sp.Segments[:3])
 	}
 }
+
+// The tagger's default calendar reader is the process-wide one ical_title uses.
+func TestDefaultIcalReaderIsShared(t *testing.T) {
+	p := &HybridRaceTaggerProvider{}
+	if p.icalReader() != ical.Default() {
+		t.Fatal("tagger builds its own calendar reader")
+	}
+}

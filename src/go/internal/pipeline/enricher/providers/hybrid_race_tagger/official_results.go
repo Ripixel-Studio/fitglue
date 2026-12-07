@@ -104,7 +104,7 @@ func (p *HybridRaceTaggerProvider) resultsClient() *hyroxresults.Client {
 }
 
 func (p *HybridRaceTaggerProvider) initDefaults() {
-	p.defaultIcal = ical.NewReader(&http.Client{Timeout: httpTimeout})
+	p.defaultIcal = ical.Default() // one feed cache shared with ical_title
 	p.defaultResults = &hyroxresults.Client{HTTP: &http.Client{Timeout: httpTimeout}}
 }
 

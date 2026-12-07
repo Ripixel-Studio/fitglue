@@ -79,6 +79,22 @@ func NewReader(client *http.Client) *Reader {
 	return &Reader{client: client, cache: make(map[string]cachedCalendar)}
 }
 
+// DefaultTimeout bounds a feed fetch by the Default reader.
+const DefaultTimeout = 10 * time.Second
+
+var (
+	defaultOnce   sync.Once
+	defaultReader *Reader
+)
+
+// Default is the process-wide reader (one feed cache for every enricher that reads a
+// calendar: ical_title and the Hyrox tagger share it, so a feed is fetched once per cache
+// window, not once per enricher). Tests inject their own NewReader instead.
+func Default() *Reader {
+	defaultOnce.Do(func() { defaultReader = NewReader(&http.Client{Timeout: DefaultTimeout}) })
+	return defaultReader
+}
+
 // Overlapping returns the timed events on the feed at url whose range overlaps
 // [start, end] by at least minOverlap, in feed order. All-day events are excluded;
 // recurring events are expanded (EXDATE and RECURRENCE-ID overrides honoured), one

@@ -19,16 +19,13 @@ import (
 	pbplugin "github.com/fitglue/server/src/go/pkg/types/pb/models/plugin"
 )
 
-const (
-	defaultMinOverlapSeconds = 60
-	fetchTimeout             = 10 * time.Second
-)
+const defaultMinOverlapSeconds = 60
 
 type ICalTitle struct {
-	Service    *bootstrap.Service
-	httpClient *http.Client
+	Service *bootstrap.Service
 
-	// readers holds one calendar reader (with its feed cache) per HTTP client, guarded by readersMu.
+	// readers holds one calendar reader (with its feed cache) per HTTP client a test
+	// injects, guarded by readersMu; production (nil client) uses ical.Default().
 	readersMu sync.Mutex
 	readers   map[*http.Client]*ical.Reader
 }
@@ -38,14 +35,15 @@ func init() {
 }
 
 func NewICalTitle() *ICalTitle {
-	return &ICalTitle{
-		httpClient: &http.Client{Timeout: fetchTimeout},
-		readers:    make(map[*http.Client]*ical.Reader),
-	}
+	return &ICalTitle{readers: make(map[*http.Client]*ical.Reader)}
 }
 
-// readerFor returns the shared reader for client, so its feed cache outlives a single enrich call.
+// readerFor returns the shared reader for client, so its feed cache outlives a single enrich
+// call. A nil client (production) is the process-wide reader the Hyrox tagger shares.
 func (p *ICalTitle) readerFor(client *http.Client) *ical.Reader {
+	if client == nil {
+		return ical.Default()
+	}
 	p.readersMu.Lock()
 	defer p.readersMu.Unlock()
 	r, ok := p.readers[client]
@@ -69,7 +67,7 @@ func (p *ICalTitle) ProviderType() pbplugin.EnricherProviderType {
 }
 
 func (p *ICalTitle) Enrich(ctx context.Context, logger *slog.Logger, activity *pbactivity.StandardizedActivity, user *user.Record, inputs map[string]string, doNotRetry bool) (*providers.EnrichmentResult, error) {
-	return p.enrich(ctx, logger, activity, inputs, p.httpClient, doNotRetry)
+	return p.enrich(ctx, logger, activity, inputs, nil, doNotRetry)
 }
 
 func (p *ICalTitle) enrich(ctx context.Context, logger *slog.Logger, activity *pbactivity.StandardizedActivity, inputs map[string]string, client *http.Client, doNotRetry bool) (*providers.EnrichmentResult, error) {
