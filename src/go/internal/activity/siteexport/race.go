@@ -198,18 +198,26 @@ func DeriveRace(sc *pbactivity.ShowcasedActivity, siblings ...*pbactivity.Showca
 	var segs []seg
 
 	if splits, ok := hyrox.ParseOfficialSplits(desc); ok {
-		race.SplitSource, race.StartsApprox, race.RoxzoneSecs = "official", true, splits.RoxzoneSeconds
-		gap := 0.0
-		if n := len(splits.Segments); n > 1 {
-			gap = splits.RoxzoneSeconds / float64(n-1)
-		}
-		cursor := 0.0
-		for i, s := range splits.Segments {
-			if i > 0 {
-				cursor += gap
+		exact := splits.ExactStarts()
+		race.SplitSource, race.StartsApprox, race.RoxzoneSecs = "official", !exact, splits.RoxzoneSeconds
+		if exact {
+			// The official block carries each segment's own start; no reconstruction.
+			for _, s := range splits.Segments {
+				segs = append(segs, seg{s, s.StartOffsetSeconds})
 			}
-			segs = append(segs, seg{s, cursor})
-			cursor += s.Seconds
+		} else {
+			gap := 0.0
+			if n := len(splits.Segments); n > 1 {
+				gap = splits.RoxzoneSeconds / float64(n-1)
+			}
+			cursor := 0.0
+			for i, s := range splits.Segments {
+				if i > 0 {
+					cursor += gap
+				}
+				segs = append(segs, seg{s, cursor})
+				cursor += s.Seconds
+			}
 		}
 	} else if summary := lapSummary(data, start); len(summary) >= 2 {
 		race.SplitSource = "laps"

@@ -3,6 +3,7 @@ package siteexport
 import (
 	"context"
 	"encoding/json"
+	"github.com/fitglue/server/src/go/pkg/hyrox"
 	"testing"
 	"time"
 
@@ -279,5 +280,39 @@ func TestExportActivity_TakesOfficialSplitsFromSibling(t *testing.T) {
 	}
 	if len(src.asked) != 0 {
 		t.Errorf("asked for %v", src.asked)
+	}
+}
+
+func TestDeriveRaceExactOfficialOffsets(t *testing.T) {
+	durs := []string{"3:16", "4:48", "3:46", "3:39", "3:53", "4:31", "3:59", "5:54", "3:55", "5:06", "3:44", "1:40", "3:55", "4:30", "5:38", "9:14"}
+	offs := []float64{0, 198, 583, 823, 1159, 1415, 1816, 2098, 2537, 2855, 3195, 3524, 3640, 3985, 4278, 4615}
+	labels := []string{"Run 1", "Ski Erg", "Run 2", "Sled Push", "Run 3", "Sled Pull", "Run 4", "Burpee Broad Jump", "Run 5", "Row Erg", "Run 6", "Farmers Carry", "Run 7", "Sandbag Lunge", "Run 8", "Wall Ball"}
+	plain := "⏱️ Split Times:\n"
+	for i, d := range durs {
+		plain += labels[i] + ": " + d + "\n"
+	}
+	base, ok := hyrox.ParseOfficialSplits(plain)
+	if !ok || len(base.Segments) != 16 {
+		t.Fatalf("base parse: %v %d", ok, len(base.Segments))
+	}
+	for i := range base.Segments {
+		base.Segments[i].StartOffsetSeconds, base.Segments[i].HasOffset = offs[i], true
+	}
+	base.RoxzoneSeconds = 888
+	desc := "⏱️ Official results:\n" + hyrox.FormatOfficialBlock("Open Men", base, hyrox.Ranks{Overall: 765, AgeGroup: 184}, "")
+
+	race := DeriveRace(showcase("Hyrox London ExCeL - Open Men's Solo", desc, nil, 5178))
+	if race == nil {
+		t.Fatal("no race")
+	}
+	if race.SplitSource != "official" || race.StartsApprox || race.RoxzoneSecs != 888 {
+		t.Errorf("source %q approx %v rox %v", race.SplitSource, race.StartsApprox, race.RoxzoneSecs)
+	}
+	last := race.Segments[len(race.Segments)-1]
+	if last.Key != "wall_balls" || last.StartOffsetSeconds != 4615 {
+		t.Errorf("last = %+v", last)
+	}
+	if got := race.Segments[1].StartOffsetSeconds; got != 198 {
+		t.Errorf("ski erg offset %v", got)
 	}
 }
