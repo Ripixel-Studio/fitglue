@@ -824,3 +824,16 @@ func TestDefaultIcalReaderIsShared(t *testing.T) {
 		t.Fatal("tagger builds its own calendar reader")
 	}
 }
+
+// F6: the calendar title's venue with the year and a division word in it still yields
+// the venue words the results-site group is matched on.
+func TestVenueFromTitleExtraWords(t *testing.T) {
+	for in, want := range map[string]string{
+		"HYROX London ExCEL Singles 2026": "London ExCEL",
+		"Hyrox London ExCEL - Singles":    "London ExCEL",
+	} {
+		if got := venueFromTitle(in); got != want {
+			t.Errorf("venueFromTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

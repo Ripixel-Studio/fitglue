@@ -99,25 +99,31 @@ func (c *Client) seasons(ctx context.Context) []int {
 	return []int{9, 8}
 }
 
-func letters(s string) string {
-	var sb strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if r >= 'a' && r <= 'z' {
-			sb.WriteRune(r)
-		}
-	}
-	return sb.String()
-}
-
-// matchGroup picks the race group "<year> <venue>" with nothing after the
-// venue, preferring the shortest name.
+// matchGroup picks the race group "<year> <venue>" whose venue words (letters only,
+// case-insensitive) all appear among the calendar venue's words — "London ExCEL Arena"
+// finds "2026 London Excel" — never a suffixed group ("2026 London Excel - Youngstars"),
+// preferring the shortest name.
 func matchGroup(groups []Group, year int, venue string) (Group, bool) {
-	want := letters(venue)
+	have := map[string]bool{}
+	for _, w := range words(venue) {
+		have[w] = true
+	}
 	var best Group
 	found := false
 	for _, g := range groups {
 		rest, ok := strings.CutPrefix(g.Name, strconv.Itoa(year)+" ")
-		if !ok || letters(rest) != want {
+		if !ok || strings.Contains(rest, " - ") {
+			continue
+		}
+		want := words(rest)
+		if len(want) == 0 {
+			continue
+		}
+		all := true
+		for _, w := range want {
+			all = all && have[w]
+		}
+		if !all {
 			continue
 		}
 		if !found || len(g.Name) < len(best.Name) {
@@ -125,6 +131,11 @@ func matchGroup(groups []Group, year int, venue string) (Group, bool) {
 		}
 	}
 	return best, found
+}
+
+// words are s's lower-case letter runs.
+func words(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return r < 'a' || r > 'z' })
 }
 
 // matchDivisions returns divisions whose code has exactly the prefix and whose

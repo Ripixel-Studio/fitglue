@@ -242,3 +242,43 @@ func TestFindAmbiguousNameNoneWithin15(t *testing.T) {
 		t.Fatalf("%d requests", n)
 	}
 }
+
+// F6: a calendar venue with extra words still finds its group, every word of the
+// group's venue being among the calendar's; the Youngstars and EMEA groups never win.
+func TestMatchGroupVenueWords(t *testing.T) {
+	groups := []Group{
+		{Name: "2026 London Excel - Youngstars"},
+		{Name: "2026 EMEA London Olympia"},
+		{Name: "2026 London Olympia - Youngstars"},
+		{Name: "2026 London Olympia"},
+		{Name: "2026 London Excel"},
+		{Name: "2025 London Excel"},
+		{Name: "2026 Birmingham"},
+	}
+	for venue, want := range map[string]string{
+		"London ExCEL":               "2026 London Excel",
+		"London ExCEL 2026":          "2026 London Excel",
+		"London ExCEL Arena":         "2026 London Excel",
+		"london olympia":             "2026 London Olympia",
+		"Birmingham NEC":             "2026 Birmingham",
+		"London Excel Youngstars":    "2026 London Excel",
+		"EMEA Championships Olympia": "",
+		"London":                     "",
+		"":                           "",
+	} {
+		g, ok := matchGroup(groups, 2026, venue)
+		if got := map[bool]string{true: g.Name, false: ""}[ok]; got != want {
+			t.Errorf("matchGroup(%q) = %q, want %q", venue, got, want)
+		}
+	}
+}
+
+func TestFindExcelWithExtraCalendarWords(t *testing.T) {
+	srv := newServer(t, srvOpts{})
+	c := &Client{HTTP: srv.Client(), BaseURL: srv.URL}
+	q := baseQuery()
+	q.Venue = "London ExCEL Arena"
+	if r, err := c.Find(context.Background(), q); err != nil || r.OverallRank != 765 {
+		t.Fatalf("Find: %v %+v", err, r)
+	}
+}
