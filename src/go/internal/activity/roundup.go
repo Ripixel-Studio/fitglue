@@ -21,6 +21,13 @@ func (s *Service) RecomputeRoundup(ctx context.Context, req *pbsvc.RecomputeRoun
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("invalid period_key: %v", err))
 	}
+	// Only a finished period is built on request; the scheduled trigger makes a
+	// period once it is over. Recomputing the roundups that hold an edited
+	// activity otherwise creates this month's or this year's partway through.
+	if periodEnd.After(time.Now().UTC()) {
+		return nil, status.Error(codes.FailedPrecondition,
+			fmt.Sprintf("%s has not ended yet (ends %s); it is generated once it is over", req.PeriodKey, periodEnd.Format("2006-01-02")))
+	}
 	roundup, err := s.generateRoundup(ctx, req.UserId, periodType, periodStart, periodEnd)
 	if err != nil {
 		s.logger.Error(ctx, "failed to recompute roundup", "error", err)
