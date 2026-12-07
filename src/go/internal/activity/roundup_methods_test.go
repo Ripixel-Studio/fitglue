@@ -3,6 +3,7 @@ package activity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,31 @@ func TestRecomputeRoundup_Methods(t *testing.T) {
 		}
 		if res == nil || res.TotalActivities != 1 {
 			t.Errorf("expected a roundup with 1 activity, got %+v", res)
+		}
+	})
+
+	t.Run("UnfinishedPeriodRefused", func(t *testing.T) {
+		// A period that has not ended is never built on request: the
+		// scheduled trigger makes it once it is over. Recomputing a race's
+		// month on 7 Dec made a three-day "December" roundup.
+		now := time.Now().UTC()
+		year, week := now.ISOWeek()
+		for _, key := range []string{
+			fmt.Sprintf("week-%02d-%d", week, year),
+			fmt.Sprintf("month-%02d-%d", int(now.Month()), now.Year()),
+			fmt.Sprintf("year-%d", now.Year()),
+			fmt.Sprintf("year-%d", now.Year()+1),
+		} {
+			store := &MockActivityStore{}
+			store.GetShowcasePreferencesFunc = func(_ context.Context, _ string) (*pbactivity.ShowcaseProfile, error) {
+				t.Errorf("%s: store reached for an unfinished period", key)
+				return nil, nil
+			}
+			svc := newTestSvc(store, &MockBlobStore{})
+			_, err := svc.RecomputeRoundup(ctx, &pbsvc.RecomputeRoundupRequest{UserId: "u1", PeriodKey: key})
+			if status.Code(err) != codes.FailedPrecondition {
+				t.Errorf("%s: expected FailedPrecondition, got %v", key, err)
+			}
 		}
 	})
 
