@@ -101,8 +101,13 @@ func calendarServer(t *testing.T, events ...ical.Event) *httptest.Server {
 	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n")
 	for i, e := range events {
 		b.WriteString("BEGIN:VEVENT\r\nUID:ev" + string(rune('a'+i)) + "@x\r\n")
-		b.WriteString("DTSTART:" + e.Start.UTC().Format("20060102T150405Z") + "\r\n")
-		b.WriteString("DTEND:" + e.End.UTC().Format("20060102T150405Z") + "\r\n")
+		if allDay(e) {
+			b.WriteString("DTSTART;VALUE=DATE:" + e.Start.Format("20060102") + "\r\n")
+			b.WriteString("DTEND;VALUE=DATE:" + e.End.Format("20060102") + "\r\n")
+		} else {
+			b.WriteString("DTSTART:" + e.Start.UTC().Format("20060102T150405Z") + "\r\n")
+			b.WriteString("DTEND:" + e.End.UTC().Format("20060102T150405Z") + "\r\n")
+		}
 		b.WriteString("SUMMARY:" + e.Summary + "\r\nEND:VEVENT\r\n")
 	}
 	b.WriteString("END:VCALENDAR\r\n")
@@ -835,5 +840,92 @@ func TestVenueFromTitleExtraWords(t *testing.T) {
 		if got := venueFromTitle(in); got != want {
 			t.Errorf("venueFromTitle(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// allDay: a test event at midnight-to-midnight is written to the feed as an all-day event.
+func allDay(e ical.Event) bool {
+	return e.Start.Hour() == 0 && e.Start.Minute() == 0 && e.End.Sub(e.Start)%(24*time.Hour) == 0 && e.End.After(e.Start)
+}
+
+// allDayEvent is a calendar entry with no time, the way James adds most races (Manchester,
+// Glasgow).
+func allDayEvent(summary string, y int, m time.Month, d int) ical.Event {
+	return ical.Event{Summary: summary, Start: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), End: time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC)}
+}
+
+func TestAllDayCalendarRaceResultReady(t *testing.T) {
+	f := newOfficialFixture(t, true, allDayEvent("Hyrox London ExCEL - Singles", 2026, 12, 3))
+	a := garminRace(excelWatchStart, 86*60+17)
+	res, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false)
+	if err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	assertOfficialResult(t, a, res)
+}
+
+func TestAllDayCalendarRaceNotPostedWaits(t *testing.T) {
+	f := newOfficialFixture(t, false, allDayEvent("Hyrox London ExCEL - Singles", 2026, 12, 3))
+	a := garminRace(excelWatchStart, 86*60+17)
+	if _, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false); err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	if len(f.created) != 1 {
+		t.Errorf("created %d pending inputs, want the one official_results input", len(f.created))
+	}
+}
+
+func TestAllDayWarmupIsNotTheRace(t *testing.T) {
+	f := newOfficialFixture(t, true, allDayEvent("Hyrox London ExCEL - Singles", 2026, 12, 3))
+	a := garminRace(time.Date(2026, 12, 3, 8, 30, 0, 0, time.UTC), 30*60)
+	res, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false)
+	if err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	if res.Metadata["reason"] != "not_hybrid_race_candidate" {
+		t.Errorf("a 30-min warm-up on race day was taken as the race: %+v", res.Metadata)
+	}
+	if n := atomic.LoadInt32(&f.reqs); n != 0 || len(f.created) != 0 {
+		t.Errorf("%d results requests, %d pending inputs", n, len(f.created))
+	}
+}
+
+func TestShortSessionInsideTimedRaceIsNotTheRace(t *testing.T) {
+	f := newOfficialFixture(t, true, excelEvent("Hyrox London ExCEL - Singles"))
+	a := garminRace(time.Date(2026, 12, 3, 9, 35, 0, 0, time.UTC), 40*60)
+	res, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false)
+	if err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	if res.Metadata["reason"] != "not_hybrid_race_candidate" {
+		t.Errorf("a 40-min session was taken as the race: %+v", res.Metadata)
+	}
+}
+
+func TestAllDaySimIsNotARace(t *testing.T) {
+	f := newOfficialFixture(t, true, allDayEvent("Hyrox Mixed Doubles Sim", 2026, 12, 3))
+	a := garminRace(excelWatchStart, 86*60+17)
+	if _, err := f.p.Enrich(context.Background(), slog.Default(), a, hrtUser(), f.inputs, false); err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	if n := atomic.LoadInt32(&f.reqs); n != 0 || len(f.created) != 0 {
+		t.Errorf("a sim reached the results site: %d requests, %d inputs", n, len(f.created))
+	}
+}
+
+func TestVenueFromJamesUpcomingTitles(t *testing.T) {
+	for in, want := range map[string]string{
+		"Hyrox Manchester - Open Men's Singles": "Manchester",
+		"Hyrox Glasgow - Mixed Doubles":         "Glasgow",
+	} {
+		if got := venueFromTitle(in); got != want {
+			t.Errorf("venueFromTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if d := divisionFromTitle("Hyrox Manchester - Open Men's Singles", "men"); d.Gender != "men" || d.Doubles || d.Pro {
+		t.Errorf("Manchester division = %+v, want men's open singles", d)
+	}
+	if d := divisionFromTitle("Hyrox Glasgow - Mixed Doubles", "men"); d.Gender != "mixed" || !d.Doubles {
+		t.Errorf("Glasgow division = %+v, want mixed doubles", d)
 	}
 }

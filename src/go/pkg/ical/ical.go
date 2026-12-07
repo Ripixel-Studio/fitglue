@@ -40,10 +40,13 @@ const (
 	UserAgent = "FitGlue-Calendar-Enricher/1.0 (+https://fitglue.tech)"
 )
 
-// Event is a timed calendar event (or one expanded occurrence of a recurring one).
+// Event is a calendar event (or one expanded occurrence of a recurring one).
 type Event struct {
 	Summary    string
 	Start, End time.Time
+	// AllDay marks an event with no time of day (only AllDayOn returns these); Start
+	// and End are then midnights in Europe/London, End exclusive.
+	AllDay bool
 }
 
 // RateLimitError signals that a feed responded 429 (or 503). It carries the server's
@@ -106,6 +109,59 @@ func (r *Reader) Overlapping(ctx context.Context, url string, start, end time.Ti
 		return nil, err
 	}
 	return overlappingEvents(cal, start, end, minOverlap), nil
+}
+
+// AllDayOn returns the feed's all-day events (DTSTART;VALUE=DATE) that cover at's date in
+// Europe/London: start date <= that date < end date (DTEND is exclusive; no DTEND means
+// one day). Overlapping never returns these, so a day-long entry cannot title every
+// activity that day; this is for callers that know what they are looking for (a race on
+// the race-day calendar). Recurring all-day events are not expanded. A 429/503 is
+// returned as *RateLimitError.
+func (r *Reader) AllDayOn(ctx context.Context, url string, at time.Time) ([]Event, error) {
+	cal, err := r.fetchCalendar(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	return allDayEventsOn(cal, at), nil
+}
+
+func allDayEventsOn(cal *golangical.Calendar, at time.Time) []Event {
+	loc, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		loc = time.UTC
+	}
+	l := at.In(loc)
+	day := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
+	var out []Event
+	for _, component := range cal.Components {
+		event, ok := component.(*golangical.VEvent)
+		if !ok {
+			continue
+		}
+		dtstart := event.GetProperty(golangical.ComponentPropertyDtStart)
+		if dtstart == nil || !isDateOnly(dtstart) || event.GetProperty(golangical.ComponentPropertyRrule) != nil {
+			continue
+		}
+		start, err := time.ParseInLocation("20060102", strings.TrimSpace(dtstart.Value), loc)
+		if err != nil {
+			continue
+		}
+		end := start.AddDate(0, 0, 1)
+		if dtend := event.GetProperty(golangical.ComponentPropertyDtEnd); dtend != nil && isDateOnly(dtend) {
+			if t, err := time.ParseInLocation("20060102", strings.TrimSpace(dtend.Value), loc); err == nil && t.After(start) {
+				end = t
+			}
+		}
+		if day.Before(start) || !day.Before(end) {
+			continue
+		}
+		summary := event.GetProperty(golangical.ComponentPropertySummary)
+		if summary == nil || strings.TrimSpace(summary.Value) == "" {
+			continue
+		}
+		out = append(out, Event{Summary: strings.TrimSpace(summary.Value), Start: start, End: end, AllDay: true})
+	}
+	return out
 }
 
 // fetchCalendar returns the parsed feed for url, serving a recently-cached body when

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"sort"
 	"testing"
 	"time"
 )
@@ -76,5 +78,47 @@ func TestRateLimitError(t *testing.T) {
 func TestDefaultIsOneReader(t *testing.T) {
 	if Default() == nil || Default() != Default() {
 		t.Fatal("Default() is not one process-wide reader")
+	}
+}
+
+func TestAllDayOn(t *testing.T) {
+	body := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:a@x\r\nDTSTART;VALUE=DATE:20270130\r\nDTEND;VALUE=DATE:20270131\r\nSUMMARY:Hyrox Manchester - Open Men's Singles\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:b@x\r\nDTSTART;VALUE=DATE:20270129\r\nDTEND;VALUE=DATE:20270201\r\nSUMMARY:Manchester weekend\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:c@x\r\nDTSTART;VALUE=DATE:20270130\r\nSUMMARY:No end date\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:d@x\r\nDTSTART:20270130T100000Z\r\nDTEND:20270130T113000Z\r\nSUMMARY:Timed\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	srv := serve(t, body)
+	r := NewReader(srv.Client())
+	london, _ := time.LoadLocation("Europe/London")
+	names := func(evs []Event) []string {
+		var out []string
+		for _, e := range evs {
+			out = append(out, e.Summary)
+		}
+		sort.Strings(out)
+		return out
+	}
+
+	got, err := r.AllDayOn(context.Background(), srv.URL, time.Date(2027, 1, 30, 10, 15, 0, 0, london))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Hyrox Manchester - Open Men's Singles", "Manchester weekend", "No end date"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("30 Jan: %v, want %v", names(got), want)
+	}
+	// A late-evening UTC time that is already the next day in London is still matched by its London date.
+	got, _ = r.AllDayOn(context.Background(), srv.URL, time.Date(2027, 1, 31, 9, 0, 0, 0, time.UTC))
+	if want := []string{"Manchester weekend"}; !reflect.DeepEqual(names(got), want) {
+		t.Errorf("31 Jan: %v, want %v", names(got), want)
+	}
+	got, _ = r.AllDayOn(context.Background(), srv.URL, time.Date(2027, 2, 1, 9, 0, 0, 0, time.UTC))
+	if len(got) != 0 {
+		t.Errorf("1 Feb (DTEND is exclusive): %v", names(got))
+	}
+	// Timed-overlap search still ignores all-day events (ical_title relies on that).
+	ov, _ := r.Overlapping(context.Background(), srv.URL, time.Date(2027, 1, 30, 10, 0, 0, 0, time.UTC), time.Date(2027, 1, 30, 11, 30, 0, 0, time.UTC), 10*time.Minute)
+	if want := []string{"Timed"}; !reflect.DeepEqual(names(ov), want) {
+		t.Errorf("Overlapping: %v, want %v", names(ov), want)
 	}
 }
