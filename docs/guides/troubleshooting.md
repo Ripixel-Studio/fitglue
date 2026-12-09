@@ -239,7 +239,7 @@ Use this table to jump straight to the right service, code, and logs for any fai
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| OAuth redirect fails | Callback URL mismatch | Update provider app settings to match `https://<domain>/app/connections/<provider>/success` |
+| OAuth redirect fails | Callback URL mismatch | Register the callback `$FITGLUE_PUBLIC_BASE_URL/oauth/<provider>/callback` in the provider app (`connect-sources.md`) |
 | "Invalid state token" | State token expired (>10 min) | Retry the connect flow |
 | Token refresh fails | User revoked access at provider | User must reconnect |
 | Integration shows as disabled | Missing identity mapping | Re-authenticate to recreate mapping |

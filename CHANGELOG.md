@@ -5,6 +5,16 @@ Hand-written since F1.8 of the single-user conversion; entries below
 
 ## Unreleased
 
+### fix!: the OAuth callback answers with its own page, not a redirect to /app
+
+- `GET /api/v2/oauth/{provider}/callback` (and `/auth/{provider}/callback`)
+  now ends with a small HTML page: "Strava connected" (200) or "Couldn't
+  connect Strava" with the reason code and the `fitgluectl connect` command to
+  retry (400). It used to redirect to `$WEB_URL/app/connections/…`, the retired
+  web app, which was how the browser kept landing on fitglue.tech/app (Sentry
+  WEB-APP-5/6: its registry and stats calls fail against today's API).
+- `WEB_URL` is gone from the code, `fitglue.env.example` and the env checks.
+
 ### feat!: messages go through an SQLite queue on the box, not Cloud Pub/Sub
 
 - New `pkg/infrastructure/localqueue`: a `queue_messages` table in

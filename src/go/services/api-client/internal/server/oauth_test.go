@@ -100,8 +100,9 @@ func TestHandleOAuthCallback_UnsupportedProvider(t *testing.T) {
 	r := withOAuthProvider(httptest.NewRequest(http.MethodGet, "/", nil), "not_real")
 	w := httptest.NewRecorder()
 	s.handleOAuthCallback(w, r)
-	assert.Equal(t, http.StatusFound, w.Code)
-	assert.Contains(t, w.Header().Get("Location"), "error=unsupported_provider")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Empty(t, w.Header().Get("Location"), "no redirect to the retired web app")
+	assert.Contains(t, w.Body.String(), "unsupported_provider")
 }
 
 func TestHandleOAuthCallback_ErrorDescription(t *testing.T) {
@@ -116,8 +117,9 @@ func TestHandleOAuthCallback_ErrorDescription(t *testing.T) {
 	)
 	w := httptest.NewRecorder()
 	s.handleOAuthCallback(w, r)
-	assert.Equal(t, http.StatusFound, w.Code)
-	assert.Contains(t, w.Header().Get("Location"), "error=")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Empty(t, w.Header().Get("Location"), "no redirect to the retired web app")
+	assert.Contains(t, w.Body.String(), "access_denied")
 }
 
 func TestHandleOAuthCallback_MissingCodeOrState(t *testing.T) {
@@ -129,8 +131,9 @@ func TestHandleOAuthCallback_MissingCodeOrState(t *testing.T) {
 	r := withOAuthProvider(httptest.NewRequest(http.MethodGet, "/", nil), provider)
 	w := httptest.NewRecorder()
 	s.handleOAuthCallback(w, r)
-	assert.Equal(t, http.StatusFound, w.Code)
-	assert.Contains(t, w.Header().Get("Location"), "error=missing_code_or_state")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Empty(t, w.Header().Get("Location"), "no redirect to the retired web app")
+	assert.Contains(t, w.Body.String(), "missing_code_or_state")
 }
 
 func TestHandleOAuthCallback_InvalidState_NoDot(t *testing.T) {
@@ -145,8 +148,9 @@ func TestHandleOAuthCallback_InvalidState_NoDot(t *testing.T) {
 	)
 	w := httptest.NewRecorder()
 	s.handleOAuthCallback(w, r)
-	assert.Equal(t, http.StatusFound, w.Code)
-	assert.Contains(t, w.Header().Get("Location"), "error=invalid_state")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Empty(t, w.Header().Get("Location"), "no redirect to the retired web app")
+	assert.Contains(t, w.Body.String(), "invalid_state")
 }
 
 func TestHandleOAuthCallback_InvalidStateSignature(t *testing.T) {
@@ -170,6 +174,7 @@ func TestHandleOAuthCallback_InvalidStateSignature(t *testing.T) {
 	)
 	w := httptest.NewRecorder()
 	s.handleOAuthCallback(w, r)
-	assert.Equal(t, http.StatusFound, w.Code)
-	assert.Contains(t, w.Header().Get("Location"), "error=invalid_state_signature")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Empty(t, w.Header().Get("Location"), "no redirect to the retired web app")
+	assert.Contains(t, w.Body.String(), "invalid_state_signature")
 }

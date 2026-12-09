@@ -57,10 +57,10 @@ prints one line: the provider's authorise URL, with the owner's uid in an
 HMAC-signed `state` that expires in 10 minutes. Open it in any browser, approve,
 and the provider redirects to the callback on `api-client`, which exchanges the
 code, stores the tokens under `users/{uid}.integrations.{provider}` and then
-redirects the browser to `$WEB_URL/app/connections/{provider}/success`. With
-the web app gone that final redirect lands on a 404 page; **that is fine** —
-the integration was written before the redirect. Confirm with
-`fitgluectl connections`.
+answers with its own small page: "Strava connected", or "Couldn't connect
+Strava" with the reason (`invalid_state_signature`, `token_exchange_error`, …)
+and the command to retry (`oauth_result.go`). There is no redirect: the web
+app is gone. Confirm with `fitgluectl connections`.
 
 Reconnecting (expired refresh token, scope change, re-created developer app)
 is the same command; the callback overwrites the integration document.

@@ -99,7 +99,6 @@ terraform apply -var-file=envs/dev.tfvars
 ```
 
 This deploys all Cloud Run services including the OAuth callback handling:
-- `https://dev.fitglue.tech/app/connections/{provider}/success` — OAuth success redirect
 - OAuth token exchange is handled by `service.api.client`
 - Tokens are stored by `service.user` via gRPC
 

@@ -11,7 +11,7 @@ box runs; it stays only until F4.2 deletes it with the Cloud Run services.
 |---|---|---|
 | Provider app credentials, webhook verify tokens, `OAUTH_STATE_SECRET`, `FITGLUE_API_TOKEN`, `FITGLUE_OWNER_UID` | `~/.jarvis/fitglue.env` (mode 600) | every unit; `fitgluectl` via a shell that sources it |
 | Deployment settings (`PROJECT_ID`, buckets, `ENVIRONMENT`, `LOG_LEVEL`, `ASSETS_BASE_URL`, `SITE_EXPORT_SLUG`, …) | the unit files, **and** repeated in `fitglue.env` so a shell running `fitgluectl` sees them. The unit value and the file value must agree; the file wins when they differ. | units, `fitgluectl` |
-| Per-box values (`PUBSUB_PUSH_AUDIENCE`, `FITGLUE_PUBLIC_BASE_URL`, `WEB_URL`, `SITE_EXPORT_HOOK_URL`, `SENTRY_DSN`) | `fitglue.env` only | pipeline/activity/destination, api-client, activity |
+| Per-box values (`PUBSUB_PUSH_AUDIENCE`, `FITGLUE_PUBLIC_BASE_URL`, `SITE_EXPORT_HOOK_URL`, `SENTRY_DSN`) | `fitglue.env` only | pipeline/activity/destination, api-client, activity |
 | Google Cloud identity | `~/.jarvis/fitglue-box-sa.json` (F3.2; `GOOGLE_APPLICATION_CREDENTIALS` in the units) | every unit. **It has no `secretmanager.secretAccessor`** and must not get one. |
 | Per-user integration tokens (Strava/Fitbit/Hevy… access + refresh tokens, Hevy API key) | Firestore `users/{uid}/integrations/*` | api-client, destination, pipeline — never env |
 | The schema: every key, with comments, no values | `deploy/box/fitglue.env.example` | you, and `deploy/box/env-check.sh` |
@@ -42,9 +42,7 @@ Keys the example lists and the values written on 2026-10-25:
 - **Fixed values**: `PUBSUB_PUSH_AUDIENCE=https://jarvis.tail3065f7.ts.net/fg/pubsub`
   (F3.4 sets the same audience on each push subscription),
   `FITGLUE_PUBLIC_BASE_URL=https://jarvis.tail3065f7.ts.net/fg` (see below),
-  `API_URL=` (empty: the legacy fallback, unused), `WEB_URL=https://fitglue.tech`
-  (where the browser lands after an OAuth callback, now a redirect site — a
-  404 there is fine, the integration is already written),
+  `API_URL=` (empty: the legacy fallback, unused),
   `SITE_EXPORT_HOOK_URL=http://127.0.0.1:8790/hooks/fitness-updated`,
   `SENTRY_DSN` (the DSN from `terraform/envs/prod.tfvars`), and the
   deployment settings listed above.
@@ -74,7 +72,7 @@ deploy/box/env-check.sh --quiet  # just "ok" or the problems
 ```
 
 It diffs the file against `fitglue.env.example`: required keys missing or
-empty fail; optional keys (`API_URL`, `WEB_URL`, `SENTRY_*`,
+empty fail; optional keys (`API_URL`, `SENTRY_*`,
 `PARKRUN_FETCHER_URL`, `SITE_EXPORT_BUCKET`, `SITE_EXPORT_DISABLED`,
 `PUBSUB_PUSH_SERVICE_ACCOUNT`, `GOOGLE_CLIENT_*`) are reported, not failed;
 keys in the file the example does not list are reported as info. Run it after

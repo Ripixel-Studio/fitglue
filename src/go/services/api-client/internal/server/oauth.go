@@ -18,15 +18,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
-// webURL returns the WEB_URL env var, falling back to local dev and appending the /app basename.
-func webURL() string {
-	url := os.Getenv("WEB_URL")
-	if url == "" {
-		url = "http://localhost:5173"
-	}
-	return strings.TrimRight(url, "/") + "/app"
-}
-
 // apiURL returns the base API URL for OAuth callbacks (FITGLUE_PUBLIC_BASE_URL,
 // else API_URL). One of them must be set; falling back to the request Host
 // header is unsafe (Host header injection).
@@ -76,7 +67,7 @@ func (s *APIServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) 
 	provider := chi.URLParam(r, "provider")
 	config := oauthflow.Provider(provider)
 	if config == nil {
-		http.Redirect(w, r, webURL()+"/connections?error=unsupported_provider", http.StatusFound)
+		writeConnectResult(w, provider, "unsupported_provider")
 		return
 	}
 
@@ -85,12 +76,12 @@ func (s *APIServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) 
 	errDesc := r.URL.Query().Get("error_description")
 
 	if errDesc != "" {
-		http.Redirect(w, r, webURL()+"/connections?error="+url.QueryEscape(errDesc), http.StatusFound)
+		writeConnectResult(w, provider, errDesc)
 		return
 	}
 
 	if code == "" || stateArg == "" {
-		http.Redirect(w, r, webURL()+"/connections?error=missing_code_or_state", http.StatusFound)
+		writeConnectResult(w, provider, "missing_code_or_state")
 		return
 	}
 
@@ -100,7 +91,7 @@ func (s *APIServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) 
 	// invalid_state_payload, state_token_expired, missing_uid).
 	userID, err := oauthflow.VerifyState(stateSecret(), stateArg, time.Now())
 	if err != nil {
-		http.Redirect(w, r, webURL()+"/connections?error="+err.Error(), http.StatusFound)
+		writeConnectResult(w, provider, err.Error())
 		return
 	}
 
@@ -123,19 +114,19 @@ func (s *APIServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) 
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		http.Redirect(w, r, webURL()+"/connections?error=token_exchange_failed", http.StatusFound)
+		writeConnectResult(w, provider, "token_exchange_failed")
 		return
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		http.Redirect(w, r, webURL()+"/connections?error=token_exchange_error", http.StatusFound)
+		writeConnectResult(w, provider, "token_exchange_error")
 		return
 	}
 
 	var tokenResp map[string]interface{}
 	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
-		http.Redirect(w, r, webURL()+"/connections?error=invalid_token_response", http.StatusFound)
+		writeConnectResult(w, provider, "invalid_token_response")
 		return
 	}
 
@@ -194,17 +185,17 @@ func (s *APIServer) handleOAuthCallback(w http.ResponseWriter, r *http.Request) 
 
 	if err != nil {
 		s.logger.Error(r.Context(), "failed to save integration", "error", err)
-		http.Redirect(w, r, webURL()+"/connections?error=failed_to_save_integration", http.StatusFound)
+		writeConnectResult(w, provider, "failed_to_save_integration")
 		return
 	}
 
 	if identityErr != "" {
 		s.logger.Warn(r.Context(), "integration saved but identity check failed", "provider", provider, "error", identityErr)
-		http.Redirect(w, r, webURL()+"/connections?error="+url.QueryEscape(identityErr), http.StatusFound)
+		writeConnectResult(w, provider, identityErr)
 		return
 	}
 
-	http.Redirect(w, r, webURL()+"/connections/"+provider+"/success", http.StatusFound)
+	writeConnectResult(w, provider, "")
 }
 
 // googleHealthBaseURL is the Google Health API origin the callback checks the
