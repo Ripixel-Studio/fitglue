@@ -247,3 +247,59 @@ func TestParseVerdictRaceKind(t *testing.T) {
 		t.Errorf("not a race keeps no kind: %+v", c)
 	}
 }
+
+// James (2026-12-11): spin, hybrid spin included, is a ride, never hybrid or Crossfit.
+func TestSpinIsAlwaysARide(t *testing.T) {
+	vride := pbactivity.ActivityType_ACTIVITY_TYPE_VIRTUAL_RIDE
+	f := &fakeAI{out: `{"tag":"hybrid","isRace":false,"raceWhy":"class","stravaType":"ACTIVITY_TYPE_CROSSFIT"}`}
+	for _, title := range []string{"Hybrid Spin", "Hybrid Spinning Class", "Spin"} {
+		c, err := Classify(context.Background(), f, Inputs{Title: title, Activity: hyroxClass()})
+		if err != nil || c.Tag != "spin" || c.StravaType != vride || c.IsRace {
+			t.Errorf("%s: Classify = %v, %v", title, c, err)
+		}
+	}
+	// The rule fallback too.
+	c, _ := Classify(context.Background(), &fakeAI{err: errors.New("down")}, Inputs{Title: "Hybrid Spin", Activity: hyroxClass()})
+	if c.Tag != "spin" || c.StravaType != vride {
+		t.Errorf("fallback: %v", c)
+	}
+	// A spin title on a ride type keeps its own ride type; one out on the road is a ride.
+	indoor := &pbactivity.StandardizedActivity{Type: pbactivity.ActivityType_ACTIVITY_TYPE_RIDE}
+	if c, _ := Classify(context.Background(), f, Inputs{Title: "Spin", Activity: indoor}); c.Tag != "spin" || c.StravaType != pbactivity.ActivityType_ACTIVITY_TYPE_RIDE {
+		t.Errorf("indoor ride: %v", c)
+	}
+	road := &pbactivity.StandardizedActivity{Type: pbactivity.ActivityType_ACTIVITY_TYPE_RIDE, Sessions: []*pbactivity.Session{{TotalDistance: 40000}}}
+	if c, _ := Classify(context.Background(), f, Inputs{Title: "Sunday spin", Activity: road}); c.Tag != "ride" || c.StravaType != pbactivity.ActivityType_ACTIVITY_TYPE_RIDE {
+		t.Errorf("road ride: %v", c)
+	}
+	// Hyrox classes stay hybrid.
+	if c, _ := Classify(context.Background(), f, Inputs{Title: "Hybrid Class", Activity: hyroxClass()}); c.Tag != "hybrid" || c.StravaType != pbactivity.ActivityType_ACTIVITY_TYPE_CROSSFIT {
+		t.Errorf("hybrid class: %v", c)
+	}
+}
+
+func TestCachedHybridSpinVerdictBecomesARide(t *testing.T) {
+	act := hyroxClass()
+	act.Name = "Hybrid Spin"
+	in := Inputs{Title: act.Name, Activity: act}
+	store := map[string]map[string]interface{}{cacheDoc(act): {
+		"inputs_hash": InputsHash(in), "tag": "hybrid", "is_race": false, "strava_type": "ACTIVITY_TYPE_CROSSFIT",
+	}}
+	db := &mocks.MockDatabase{
+		GetBoosterDataFunc: func(_ context.Context, _, id string) (map[string]interface{}, error) { return store[id], nil },
+		SetBoosterDataFunc: func(_ context.Context, _, id string, data map[string]interface{}) error { return nil },
+	}
+	p := NewAIActivityTypeProvider()
+	f := &fakeAI{}
+	p.AI = f
+	p.SetService(&bootstrap.Service{DB: db})
+	u := &user.Record{UserProfile: &pbuser.UserProfile{UserId: "u1"}}
+	u.UserId = "u1"
+	res, err := p.Enrich(context.Background(), aiLogger(), act, u, nil, false)
+	if err != nil || res.Metadata["status"] != "cache" || f.calls != 0 {
+		t.Fatalf("not from cache: %v %v", res, err)
+	}
+	if res.Enrichments.GetClassification().GetTag() != "spin" || act.Type != pbactivity.ActivityType_ACTIVITY_TYPE_VIRTUAL_RIDE {
+		t.Errorf("cached hybrid spin kept: %v / %v", res.Enrichments.GetClassification(), act.Type)
+	}
+}

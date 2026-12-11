@@ -112,6 +112,33 @@ var (
 	notRaceTitle = regexp.MustCompile(`(?i)\b(sim|simulation|pt|class|training|practice|session|intervals?|club)\b`)
 )
 
+// IsSpin reports whether a title names a spin class ("Spin", "Hybrid Spin",
+// "Spinning Class"). A spin class is always cycling, whatever else the title says.
+func IsSpin(title string) bool {
+	return spinTitle.MatchString(title)
+}
+
+// IsRideType reports whether t is one of the cycling types.
+func IsRideType(t pbactivity.ActivityType) bool {
+	return rideTypes[t]
+}
+
+// SpinVerdict is the tag and Strava type for an activity whose title names a spin
+// class: a ride with a distance or a GPS track stays an outdoor ride (tag ride,
+// its own type); anything else is spin, filed on Strava as its own ride type or,
+// when it is not one (the classifier files hybrid spin classes as Crossfit),
+// VirtualRide. James's call (2026-11-20, again 2026-12-11): spin, hybrid spin
+// included, is a ride.
+func SpinVerdict(in Input) (tag string, stravaType pbactivity.ActivityType) {
+	if rideTypes[in.Type] && (in.Distance > 0 || in.Routed) {
+		return Ride, in.Type
+	}
+	if rideTypes[in.Type] {
+		return Spin, in.Type
+	}
+	return Spin, pbactivity.ActivityType_ACTIVITY_TYPE_VIRTUAL_RIDE
+}
+
 // isStation: a set done for distance or time with no reps (sled, erg, treadmill, plank).
 func isStation(s Set) bool {
 	return s.Reps == 0 && (s.DistanceMeters > 0 || s.DurationSecs > 0)
@@ -127,10 +154,12 @@ func Rule(in Input) (tag string, isRace bool, why string) {
 func ruleTag(in Input) string {
 	t, title := in.Type, in.Title
 	switch {
+	case spinTitle.MatchString(title) && !in.RaceSplit:
+		// "Hybrid Spin" is a spin class: spin wins over a hybrid word in the title.
+		spin, _ := SpinVerdict(in)
+		return spin
 	case hybridTitle.MatchString(title) || in.RaceSplit:
 		return Hybrid
-	case spinTitle.MatchString(title):
-		return Spin
 	case pilatesTitle.MatchString(title) || t == pbactivity.ActivityType_ACTIVITY_TYPE_PILATES:
 		return Pilates
 	case yogaTitle.MatchString(title) || t == pbactivity.ActivityType_ACTIVITY_TYPE_YOGA:
