@@ -80,14 +80,13 @@ func main() {
 
 	executor := destination.NewUploadExecutor(registry, userClient, activityClient, svc.DB, svc.Store, logger)
 
-	// Create an HTTP handler to receive Pub/Sub pushes. On Cloud Run the
-	// platform verifies the subscription's OIDC token; on the box
-	// PUBSUB_PUSH_AUDIENCE turns the check on here.
-	pushAuth := infra.PubSubPushAuthFromEnv(logger)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", pushAuth.WrapFunc(executor.HandlePubSubPush))
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
 
-	// On the box uploads arrive through the SQLite queue, in-process.
+	// Uploads arrive through the on-box SQLite queue, in-process.
 	if svc.Queue != nil {
 		if err := svc.Queue.Run(ctx, []localqueue.Subscription{
 			{Policy: localqueue.SubDestinationUpload, Handler: http.HandlerFunc(executor.HandlePubSubPush)},

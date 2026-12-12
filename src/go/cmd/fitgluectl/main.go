@@ -18,13 +18,11 @@
 //	fitgluectl health-check                                 sleep/body/nutrition routes against the live grant: counts and dates only
 //	fitgluectl retitle [--apply] [--json]                  canonical numbered titles (parkrun, club runs) + counters; Firestore only
 //	fitgluectl snapshot --out PATH                         consistent copy of the SQLite file for the backup
-//	fitgluectl migrate-firestore [--apply]                 copy Firestore into the box's SQLite store (docs table), compare counts
 //	fitgluectl hyrox-results lookup --date 2026-12-03 --venue "London ExCEL" --division H_ --start 09:30:24 --name "Surname|Firstname"  the official result (results site only)
 //	fitgluectl hyrox-results check [--dry-run]               one Hyrox checker pass: submit posted official results, expire stale waits
 //	fitgluectl voice-samples [--since 2025-01-01] [--out PATH] his own words from pipeline runs, JSONL 0600; prints counts only
 //
-// Documents live in the box's SQLite file (FITGLUE_DB, pkg/docstore); only
-// migrate-firestore still reads Cloud Firestore. It talks to GCS directly with Application Default Credentials
+// Documents live in the box's SQLite file (FITGLUE_DB, pkg/docstore). It talks to GCS directly with Application Default Credentials
 // (gcloud auth application-default login, or a service account), so it runs
 // from the box with no services deployed. See docs/guides/site-export.md and
 // docs/guides/connect-sources.md.
@@ -69,7 +67,6 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  health-check  run the sleep/body/nutrition routes against Google Health; prints counts and date ranges only")
 	fmt.Fprintln(os.Stderr, "  retitle       renumber parkruns and numbered habits oldest first, titles + counters (Firestore only; dry run unless --apply)")
 	fmt.Fprintln(os.Stderr, "  snapshot      write a consistent copy of the box's SQLite file (--out PATH) for the nightly backup")
-	fmt.Fprintln(os.Stderr, "  migrate-firestore  copy every Firestore document into the box's SQLite store and compare counts (re-runnable; dry run unless --apply)")
 	fmt.Fprintln(os.Stderr, "  hyrox-results lookup: a race's official result from results.hyrox.com; check [--dry-run]: one Hyrox checker pass")
 	fmt.Fprintln(os.Stderr, "  voice-samples his own words from every pipeline run, to a private JSONL (0600); prints counts only")
 }
@@ -116,8 +113,6 @@ func main() {
 		err = retitleCommand(ctx, os.Args[2:], os.Stdout, os.Stderr, openLiveRetitle)
 	case "snapshot":
 		err = snapshotCommand(ctx, os.Args[2:], os.Stdout, os.Stderr)
-	case "migrate-firestore":
-		err = migrateFirestoreCommand(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "hyrox-results":
 		err = hyroxResultsCommand(ctx, os.Args[2:], os.Stdout, os.Stderr, liveHyroxResultsDeps)
 	case "voice-samples":

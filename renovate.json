@@ -46,8 +46,8 @@
       "automerge": false
     },
     {
-      "description": "NEVER-AUTOMERGE class (deploy/runtime surface). Docker base images, docker-compose, Terraform providers/modules and CircleCI orbs all ship to or provision production. Always human-reviewed.",
-      "matchManagers": ["dockerfile", "docker-compose", "terraform", "circleci"],
+      "description": "NEVER-AUTOMERGE class (deploy/runtime surface). Docker base images, docker-compose, and Terraform providers/modules all ship to or provision production. Always human-reviewed.",
+      "matchManagers": ["dockerfile", "docker-compose", "terraform"],
       "addLabels": ["needs-human"],
       "automerge": false
     },

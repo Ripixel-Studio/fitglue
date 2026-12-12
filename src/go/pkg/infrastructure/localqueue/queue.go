@@ -36,11 +36,8 @@ import (
 	_ "modernc.org/sqlite" // pure-Go driver: build-box stays CGO_ENABLED=0
 )
 
-// EnvDB names the SQLite file; EnvBackend picks "sqlite" (default) or "pubsub".
-const (
-	EnvDB      = "FITGLUE_DB"
-	EnvBackend = "FITGLUE_QUEUE"
-)
+// EnvDB names the SQLite file.
+const EnvDB = "FITGLUE_DB"
 
 // DefaultPath is where the box keeps the file when FITGLUE_DB is unset.
 func DefaultPath() string {
@@ -53,11 +50,6 @@ func DefaultPath() string {
 	}
 	return filepath.Join(home, ".local", "share", "fitglue", "fitglue.db")
 }
-
-// Enabled reports whether the services should use this queue rather than
-// Cloud Pub/Sub. Only FITGLUE_QUEUE=pubsub turns it off (docker-compose, the
-// retired Cloud Run deployment).
-func Enabled() bool { return os.Getenv(EnvBackend) != "pubsub" }
 
 const schema = `
 CREATE TABLE IF NOT EXISTS queue_messages (

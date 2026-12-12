@@ -4,7 +4,7 @@
 # come from ~/.jarvis/fitglue.env (see fitglue.env.example), which overrides
 # anything set below.
 [Unit]
-Description=FitGlue activity service (gRPC + Pub/Sub push: roundup)
+Description=FitGlue activity service (gRPC + queue consumer: roundup)
 After=network-online.target
 Wants=network-online.target
 PartOf=fitglue.target

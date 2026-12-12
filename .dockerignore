@@ -4,7 +4,6 @@
 .gitignore
 
 # CI/CD & IDE
-.circleci/
 .vscode/
 .agent/
 

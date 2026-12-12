@@ -1,9 +1,5 @@
-# GitHub Actions — the only PR check (build → lint → unit tests).
-#
-# CircleCI (.circleci/config.yml) no longer runs on PRs; it is filtered to
-# `main` and only exists to apply terraform + roll Cloud Run images until F3/F4
-# of the single-user conversion move FitGlue onto the box, at which point it is
-# deleted and this workflow is all the CI there is.
+# GitHub Actions — the only CI there is (build → lint → unit tests). Deploys
+# are `make deploy-box` on the box (docs/infrastructure/cicd.md).
 #
 # The repo is a Go monorepo (module at src/go); the root package.json is only
 # integration-test tooling. All real checks live in the Makefile.

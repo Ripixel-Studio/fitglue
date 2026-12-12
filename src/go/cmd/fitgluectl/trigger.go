@@ -22,11 +22,10 @@ import (
 //	fitglue-roundup-yearly.timer   → trigger roundup --data '{"period_type":"year"}'
 //
 // The message body and attributes are exactly what the Scheduler jobs sent, so
-// the push handler (activity /pubsub/roundup) is untouched. (The parkrun-check
+// the handler (activity's HandleRoundupTrigger) is untouched. (The parkrun-check
 // trigger went 2026-11-16: Jarvis's parkrun agent calls the pipeline's
-// /internal/parkrun-expire instead.) On the box the message goes into the
-// SQLite queue the activity service consumes (FITGLUE_DB); FITGLUE_QUEUE=pubsub
-// publishes to Cloud Pub/Sub instead.
+// /internal/parkrun-expire instead.) The message goes into the SQLite queue the
+// activity service consumes (FITGLUE_DB).
 
 // triggerTopics maps the short names the timers use to the real topic ids. A
 // full `topic-…` name is accepted as well so a new topic needs no code change.
@@ -146,10 +145,9 @@ func triggerCommand(ctx context.Context, args []string, stdout, stderr io.Writer
 	return nil
 }
 
-// publishTrigger is the real publisher: the on-box queue (FITGLUE_DB), or
-// Cloud Pub/Sub with FITGLUE_QUEUE=pubsub.
+// publishTrigger is the real publisher: the on-box queue (FITGLUE_DB).
 func publishTrigger(ctx context.Context, project, topic string, data []byte, attrs map[string]string) (string, error) {
-	pub, _, closePub, err := infrapubsub.NewPublisherFromEnv(ctx, project, infra.NewStderrLoggerWithComponent("fitgluectl"))
+	pub, _, closePub, err := infrapubsub.NewPublisherFromEnv(ctx, infra.NewStderrLoggerWithComponent("fitgluectl"))
 	if err != nil {
 		return "", err
 	}

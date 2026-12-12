@@ -10,19 +10,21 @@ empty 404 to everything else.
 internet ──TLS──▶ Tailscale relay ──▶ tailscaled (443) ──http──▶ caddy 127.0.0.1:8100 ──▶ 810x services
 ```
 
-Public base URL for F3.4 (Pub/Sub push endpoints, Strava/Fitbit/Hevy webhooks,
-OAuth callbacks): **`https://jarvis.tail3065f7.ts.net/fg/...`**
+Public base URL (Strava/Fitbit/Hevy webhooks, OAuth callbacks): **`https://jarvis.tail3065f7.ts.net/fg/...`**
 
 ## Routes
 
 | Public path | Backend | Backend path | Notes |
 |---|---|---|---|
 | `/fg/webhook/{strava,fitbit,hevy,health}` | api-webhook 8101 | `/api/webhooks/{…}` | GET verification + POST events |
-| `/fg/pubsub/pipeline/{raw,run,enriched}` | pipeline 8104 | `/pubsub/{…}` | pipeline's `/internal/*` is **not** routed |
-| `/fg/pubsub/activity/roundup` | activity 8105 | `/pubsub/roundup` | |
-| `/fg/pubsub/destination/` | destination 8106 | `/` | destination's push handler is mounted at `/`; the slash-less form is accepted too |
 | `/fg/oauth/{provider}/callback` | api-client 8102 | `/api/v2/oauth/{provider}/callback` | `fitgluectl connect` |
+| `/fg/api/v2/oauth/{provider}/callback` | api-client 8102 | same path minus `/fg` | the redirect URI `internal/oauthflow` builds |
+| `/phone/*` | Jarvis phone API 8795 | unchanged | not FitGlue |
 | anything else | — | — | `404`, empty body |
+
+pipeline, activity and destination are not routed at all: they consume the
+on-box SQLite queue in-process. (Until F4 the `/fg/pubsub/*` routes carried
+Cloud Pub/Sub pushes to them.)
 
 Request body limit 10 MB; read-header 10s, read-body 30s, write 60s, idle 2m.
 Access log: `~/.jarvis/logs/caddy-access.log` (JSON, 20 MiB × 5 rolls, 30 days).
@@ -101,14 +103,10 @@ so none of the above needs sudo.
   server, no admin TCP port (admin API is a unix socket under
   `$XDG_RUNTIME_DIR`, mode 0600), and returns an empty 404 for everything else.
 - **Not exposed:** the home screen (8790), the dashboard (8787), the voicebox
-  (8788), the gateway, user (8103), and pipeline's
-  `/internal/*` endpoints. Funnel forwards 443 to 8100 and nothing else; those
+  (8788), the gateway, user (8103), pipeline (8104, including its `/internal/*`
+  endpoints), activity (8105) and destination (8106). Funnel forwards 443 to 8100 and nothing else; those
   services bind to loopback/tailnet addresses and Tailscale remains their auth.
   Caddy itself binds `127.0.0.1:8100` only.
-- **Pub/Sub pushes** still carry a Google-signed OIDC token and the services keep
-  their existing audience/issuer check; Caddy adds no auth and removes none.
-  Unauthenticated POSTs to `/fg/pubsub/*` reach the service and are rejected
-  there, exactly as on Cloud Run (which was also public-ingress).
 - **Webhooks** keep their own checks: Strava `hub.verify_token` on subscription
   + event-shape validation, Fitbit subscriber verification code + `X-Fitbit-Signature`
   HMAC, Hevy per-user key. Nothing in Caddy relaxes them.

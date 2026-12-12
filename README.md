@@ -1,10 +1,10 @@
 # FitGlue Server
 
-**FitGlue** is a fitness data aggregation and routing platform built on Google Cloud Platform. It ingests workout data from multiple sources (Hevy, Fitbit, Strava, Intervals.icu, GitHub, parkrun), enriches it through configurable pipelines, and routes it to connected services.
+**FitGlue** is a single-user fitness data aggregation and routing platform that runs on one box (the Jarvis box). It ingests workout data from multiple sources (Hevy, Fitbit, Strava, Intervals.icu, GitHub, parkrun), enriches it through configurable pipelines, and routes it to connected services.
 
 ## Architecture
 
-FitGlue uses a domain-service architecture: 11 Go Cloud Run services communicating via gRPC, with a thin API gateway layer for HTTP clients.
+FitGlue uses a domain-service architecture: Go services, run as systemd user units on the box, communicating via gRPC, with a thin API gateway layer for HTTP clients.
 
 ```text
 ┌─────────────────┐      ┌──────────────────────┐
@@ -31,10 +31,10 @@ FitGlue uses a domain-service architecture: 11 Go Cloud Run services communicati
 - `service.api.client` — the owner's tools: Jarvis, `fitgluectl`, `fitglue-mcp` (static bearer token, see [Security](docs/architecture/security.md))
 - `service.api.public` — Unauthenticated (showcase)
 
-**Domain services** own their Firestore data and expose gRPC interfaces:
+**Domain services** own their documents and expose gRPC interfaces:
 - `service.user`, `service.pipeline`, `service.activity`
 
-**Worker services** consume Pub/Sub topics:
+**Worker services** consume the on-box queue:
 - `service.destination` — uploads to Strava, TrainingPeaks, Fitbit, etc.
 
 See [Architecture Overview](docs/architecture/overview.md) for the full system diagram.
@@ -44,13 +44,13 @@ See [Architecture Overview](docs/architecture/overview.md) for the full system d
 | Component | Technology |
 |-----------|------------|
 | Language | Go 1.25+ |
-| Compute | Cloud Run (Docker containers) |
-| Messaging | Cloud Pub/Sub |
-| Database | Cloud Firestore |
+| Compute | Static binaries as systemd user units on the box (`make deploy-box`) |
+| Messaging | SQLite queue on the box (`pkg/infrastructure/localqueue`) |
+| Database | Firestore-shaped document store in the same SQLite file (`pkg/docstore`) |
 | Storage | Cloud Storage (FIT files, GCS payloads) |
 | Inter-service | gRPC (protobuf) |
-| CI/CD | GitHub Actions on PRs; CircleCI deploy on `main` until F4 (see [CI/CD](docs/infrastructure/cicd.md)) |
-| Infrastructure | Terraform |
+| CI/CD | GitHub Actions on PRs; `make deploy-box` on the box (see [CI/CD](docs/infrastructure/cicd.md)) |
+| Infrastructure | Terraform (GCS, DNS, Firebase Hosting; applied by hand from the box) |
 | Observability | structured `slog`; Sentry optional via a single `SENTRY_DSN` |
 
 ## Quick Start
@@ -87,7 +87,7 @@ See [Local Development](docs/development/local-development.md) for detailed inst
 fitglue-server/
 ├── src/
 │   ├── go/                    # Go monorepo
-│   │   ├── services/          # 11 Cloud Run services (main.go per service)
+│   │   ├── services/          # one service per directory (main.go per service)
 │   │   ├── internal/          # Domain logic (owned by services)
 │   │   ├── pkg/               # Shared packages (proto stubs, integrations)
 │   │   ├── cmd/               # CLI tools (fit-gen, fit-inspect)

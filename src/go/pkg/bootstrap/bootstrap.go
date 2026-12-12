@@ -108,8 +108,8 @@ func NewService(ctx context.Context) (*Service, error) {
 		return nil, fmt.Errorf("firestore init: %w", err)
 	}
 
-	// Publisher: the on-box SQLite queue, or Cloud Pub/Sub with FITGLUE_QUEUE=pubsub.
-	pubAdapter, queue, _, err := infrapubsub.NewPublisherFromEnv(ctx, cfg.ProjectID, logger)
+	// Publisher: the on-box SQLite queue.
+	pubAdapter, queue, _, err := infrapubsub.NewPublisherFromEnv(ctx, logger)
 	if err != nil {
 		logger.Error(ctx, "Publisher init failed", "error", err)
 		return nil, fmt.Errorf("publisher init: %w", err)
