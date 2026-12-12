@@ -50,7 +50,7 @@ func main() {
 	store := pipeline.NewFirestoreStore(fsClient)
 
 	// In the new architecture, we use a real publisher and blob store
-	pubClient, queue, closePub, err := infrapubsub.NewPublisherFromEnv(ctx, os.Getenv("PROJECT_ID"), logger)
+	pubClient, queue, closePub, err := infrapubsub.NewPublisherFromEnv(ctx, logger)
 	if err != nil {
 		log.Fatalf("failed to init publisher: %v", err)
 	}
@@ -107,7 +107,7 @@ func main() {
 	healthcheck := health.NewServer()
 	grpc_health_v1.RegisterHealthServer(grpcServer, healthcheck)
 
-	// 2. HTTP Server for Pub/Sub Pushes
+	// 2. HTTP server (internal endpoints + health) and the queue consumers
 	splitterSvc := splitter.NewSplitter(store, pubClient, logger)
 	routerSvc := router.NewRouter(store, pubClient, blobStore, bucketName, logger)
 
@@ -122,16 +122,10 @@ func main() {
 		pipeline.HyroxResultsConfig(db), logger)
 	go hyroxChecker.Loop(ctx, 15*time.Minute)
 
-	// Push endpoints: on Cloud Run the platform verifies the subscription's
-	// OIDC token; on the box PUBSUB_PUSH_AUDIENCE turns the check on here.
-	pushAuth := infra.PubSubPushAuthFromEnv(logger)
+	// Queue handlers: fed in-process from the on-box SQLite queue.
 	rawHandler := handlePubSubPush(logger, splitterSvc.SplitByPipeline)
 	runHandler := http.HandlerFunc(enricher.EnrichActivityHTTP)
 	enrichedHandler := handlePubSubPush(logger, routerSvc.RouteActivity)
-	mux.HandleFunc("/pubsub/raw", pushAuth.WrapFunc(rawHandler))
-	mux.HandleFunc("/pubsub/run", pushAuth.WrapFunc(runHandler))
-	mux.HandleFunc("/pubsub/enriched", pushAuth.WrapFunc(enrichedHandler))
-	// On the box the same handlers are fed from the SQLite queue in-process.
 	if queue != nil {
 		if err := queue.Run(ctx, []localqueue.Subscription{
 			{Policy: localqueue.SubPipelineRaw, Handler: rawHandler},

@@ -179,7 +179,7 @@ func main() {
 
 	var pub infrapubsub.Publisher
 	if *apply {
-		p, _, closePub, err := infrapubsub.NewPublisherFromEnv(ctx, *project, infra.NewLoggerWithComponent("showcase-reboost"))
+		p, _, closePub, err := infrapubsub.NewPublisherFromEnv(ctx, infra.NewLoggerWithComponent("showcase-reboost"))
 		must(err, "publisher")
 		defer closePub()
 		pub = p

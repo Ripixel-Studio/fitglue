@@ -4,7 +4,7 @@
 # come from ~/.jarvis/fitglue.env (see fitglue.env.example), which overrides
 # anything set below.
 [Unit]
-Description=FitGlue destination service (Pub/Sub push: uploads)
+Description=FitGlue destination service (queue consumer: uploads)
 After=network-online.target fitglue-user.service fitglue-activity.service
 Wants=network-online.target
 PartOf=fitglue.target

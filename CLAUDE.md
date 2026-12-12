@@ -1,6 +1,6 @@
 # FitGlue Server
 
-Go backend — 7 Cloud Run microservices communicating via gRPC, fronted by 3 HTTP API gateways.
+Go backend — 6 services communicating via gRPC, running as systemd user units on the Jarvis box (`make deploy-box`). Only GCS, DNS and Firebase Hosting remain in Google Cloud.
 
 ## Stack
 
@@ -10,14 +10,14 @@ Go backend — 7 Cloud Run microservices communicating via gRPC, fronted by 3 HT
 | HTTP | go-chi/v5 |
 | RPC | gRPC + Protocol Buffers 3 |
 | Database | Firestore-shaped document store in the on-box SQLite file (`pkg/docstore`, `docs` table in `FITGLUE_DB`; was Cloud Firestore) |
-| Messaging | On-box SQLite queue (`pkg/infrastructure/localqueue`, `FITGLUE_DB`); `FITGLUE_QUEUE=pubsub` restores Cloud Pub/Sub |
+| Messaging | On-box SQLite queue (`pkg/infrastructure/localqueue`, `FITGLUE_DB`), consumed in-process (was Cloud Pub/Sub) |
 | File storage | Google Cloud Storage |
 | Auth | Static bearer token (`FITGLUE_API_TOKEN`); one user (`FITGLUE_OWNER_UID`) |
 | AI | Claude via the box CLI (`pkg/claude`) |
 | FIT files | muktihari/fit |
 | Error tracking | Sentry — optional, one `SENTRY_DSN` for all services; unset means no-op |
-| Container | Docker (distroless, multi-stage) |
-| Infra | Terraform (Cloud Run, Firestore, Pub/Sub, GCS) |
+| Deploy | Static binaries + systemd user units on the box (`deploy/box/`); Docker only for `make local` |
+| Infra | Terraform (GCS buckets, `fitglue-box` SA, DNS, Firebase Hosting), applied by hand from the box |
 | Node (tooling) | 22+ (proto generation, integration tests) |
 
 ## Key Commands
@@ -71,8 +71,6 @@ bin/fitgluectl backfill-photos --prune [--drop-url U,...] [--apply]
                                                         # remove graphics it imported earlier (and any --drop-url) from showcase
                                                         # + entry, refresh roundup mosaics, re-export; his own uploads untouched
 bin/fitgluectl queue [--dead] [--json] | queue retry <id>  # the on-box message queue: counts per topic, dead letters
-bin/fitgluectl migrate-firestore [--apply]              # copy Cloud Firestore into the box's docs table, counts per collection
-                                                        # (re-runnable; unit fitglue-migrate-firestore.service has the creds)
 bin/fitgluectl snapshot --out PATH                      # VACUUM INTO copy of the SQLite file (fitglue-snapshot.timer, 03:00)
 bin/fitgluectl health-check                             # sleep/body/nutrition routes vs Google Health: counts + dates only
 bin/fitgluectl reconcile [--since 14d] [--apply] [--json] # three-way check Hevy × FitGlue × Strava, one row per session;
@@ -93,13 +91,13 @@ npm run test:test       # Against test environment
 
 ## Service Architecture
 
-6 independent Cloud Run services. **2 HTTP gateways** (public-facing) + **4 domain services** (private).
+6 services, each a systemd user unit on loopback (ports 8101–8106). **2 HTTP gateways** (public via Caddy/Funnel: webhooks and OAuth callbacks only) + **4 domain services** (private).
 
 ```
 Internet
     │
     ├── api-client   (HTTP, static bearer)   → user, pipeline, activity
-    └── api-webhook  (HTTP, HMAC/OAuth)       → pipeline (via Pub/Sub)
+    └── api-webhook  (HTTP, HMAC/OAuth)       → pipeline (via the queue)
                                                 user (resolve integration)
 Queue (SQLite on the box, consumed in-process; was Cloud Pub/Sub)
     ├── topic-raw-activity       → pipeline service (splitter + enricher)
@@ -111,7 +109,7 @@ Domain Services (private):
     ├── user         (gRPC, port 50051) — profiles, integrations, OAuth tokens
     ├── pipeline     (gRPC, port 50053) — pipeline CRUD + enrichment orchestration
     ├── activity     (gRPC, port 50054) — activity CRUD, showcases, exports
-    └── destination  (Pub/Sub)          — uploads to Strava, TrainingPeaks, Intervals, Hevy, Fitbit, etc.
+    └── destination  (queue consumer)   — uploads to Strava, TrainingPeaks, Intervals, Hevy, Fitbit, etc.
 ```
 
 ## Directory Structure
@@ -121,7 +119,7 @@ server/
 ├── src/
 │   ├── go/
 │   │   ├── go.mod, go.sum          # Single root module (all services share it)
-│   │   ├── services/               # One directory per Cloud Run service
+│   │   ├── services/               # One directory per service (one binary, one systemd unit)
 │   │   │   ├── api-client/         # HTTP gateway (static bearer token, one user)
 │   │   │   ├── api-webhook/        # HTTP gateway (HMAC/OAuth)
 │   │   │   │   └── internal/webhook/sources/  # strava/, fitbit/, hevy/, intervals/, github/, parkrun/
@@ -139,10 +137,10 @@ server/
 │   │   │   └── infra/              # Logger, Firestore client, gRPC helpers
 │   │   ├── pkg/                    # Shared packages (exported)
 │   │   │   ├── types/pb/           # Generated gRPC stubs — DO NOT EDIT manually
-│   │   │   ├── bootstrap/          # Service init helpers (Firestore, Pub/Sub, GCS)
+│   │   │   ├── bootstrap/          # Service init helpers (docstore, queue, GCS)
 │   │   │   ├── domain/             # Domain models (activity, user, FIT parser/generator)
 │   │   │   ├── integrations/       # Generated OpenAPI clients — DO NOT EDIT manually
-│   │   │   ├── infrastructure/     # Pub/Sub adapter, storage, secrets
+│   │   │   ├── infrastructure/     # localqueue, Publisher interface + topic constants (pubsub/), storage
 │   │   │   ├── sourceplugins/      # Historical activity sync providers (Fitbit, Hevy, Intervals, Strava)
 │   │   │   ├── storage/            # Firestore client utilities
 │   │   │   ├── errors/             # Error types + retryability
@@ -234,7 +232,7 @@ topic-enriched-activity → destination service
     → retry with exponential backoff on failure
 ```
 
-## Firestore Schema
+## Document Schema (docs table, Firestore-shaped)
 
 Collections follow a user-subcollection pattern:
 ```
@@ -249,7 +247,7 @@ users/{userId}/
 showcased_activities/{id}     — Public showcase records
 ```
 
-No ORM. Store files (e.g., `internal/user/firestore_store.go`) use `pkg/docstore`, imported as `firestore`: the Firestore Go API FitGlue uses, over the `docs` table of the box's SQLite file. Only `fitgluectl migrate-firestore` still imports `cloud.google.com/go/firestore`. See `docs/guides/box-deploy.md` ("The on-box document store").
+No ORM. Store files (e.g., `internal/user/firestore_store.go`) use `pkg/docstore`, imported as `firestore`: the Firestore Go API FitGlue uses, over the `docs` table of the box's SQLite file. Nothing talks to Cloud Firestore; `cloud.google.com/go/firestore` is imported only for the `firestorepb` value types. See `docs/guides/box-deploy.md` ("The on-box document store").
 
 ## Authentication
 
@@ -257,9 +255,9 @@ FitGlue is single-user. There are no accounts and no identity provider.
 
 - **The owner's API (`api-client`)**: `Authorization: Bearer $FITGLUE_API_TOKEN`, compared in constant time in `services/api-client/internal/server/middleware.go`. Every authenticated request acts as `FITGLUE_OWNER_UID`; handlers read it from the `Principal` the middleware sets (`getUserToken(r).UID`), never from the request. Both env vars are required at startup. `GET /api/v2/health` and the OAuth callbacks are outside the authenticated group.
 - **Webhooks**: Per-provider signature verification (HMAC, OAuth token, API key)
-- **Service-to-service**: gRPC (private networking on Cloud Run — no auth between services)
-- **OAuth flows**: `fitgluectl connect <provider>` prints the authorise URL (`internal/oauthflow` signs the state with `OAUTH_STATE_SECRET`, callback base from `FITGLUE_PUBLIC_BASE_URL`, else `API_URL`); `api-client` serves the callback at `GET /api/v2/oauth/{provider}/callback` (legacy alias `/auth/{provider}/callback`), reachable without the bearer because the provider redirects the browser there, and stores tokens in Firestore under the owner's integrations. Hevy/Intervals are API keys, stored by the same CLI. See `docs/guides/connect-sources.md`.
-- **Where the values live**: cloud — Secret Manager `fitglue-api-token` and `owner_uid` in `terraform/envs/prod.tfvars`; box (F3.5) — `~/.jarvis/fitglue.env`. Local `make local` uses the defaults in `docker-compose.yaml`.
+- **Service-to-service**: gRPC over loopback on the box — no auth between services
+- **OAuth flows**: `fitgluectl connect <provider>` prints the authorise URL (`internal/oauthflow` signs the state with `OAUTH_STATE_SECRET`, callback base from `FITGLUE_PUBLIC_BASE_URL`, else `API_URL`); `api-client` serves the callback at `GET /api/v2/oauth/{provider}/callback` (legacy alias `/auth/{provider}/callback`), reachable without the bearer because the provider redirects the browser there, and stores tokens in the docs table under the owner's integrations. Hevy/Intervals are API keys, stored by the same CLI. See `docs/guides/connect-sources.md`.
+- **Where the values live**: `~/.jarvis/fitglue.env` on the box (the only copy; Secret Manager went in F4). Local `make local` uses the defaults in `docker-compose.yaml`.
 
 ## Testing
 
@@ -315,7 +313,8 @@ docker build --build-arg SERVICE_NAME=api-client -t api-client .
 
 ## CI/CD
 
-- Pull requests: GitHub Actions (`.github/workflows/ci.yml`) runs `make build`, `make lint`, `make test`. That is the only PR check.
-- Merge to `main`: CircleCI (`.circleci/config.yml`, main-only) builds images and runs `terraform apply` for `prod`. **Retired in F4** — it stays until then because the F1.x deletion PRs rely on apply-on-merge to destroy their cloud resources. The replacement is `make deploy-box` on the box (F3.1, `deploy/box/`, `docs/guides/box-deploy.md`).
+- Pull requests: GitHub Actions (`.github/workflows/ci.yml`, job `build-lint-test`) runs `make build`, `make lint`, `make test`. That is the only CI.
+- Deploy: after merge, on the box in `~/work/fitglue-server`: `git pull --ff-only && make deploy-box` (`docs/guides/box-deploy.md`). Caddyfile changes also need `systemctl --user reload fitglue-caddy`.
+- Terraform: applied by hand from the box with James's ADC; nothing applies on merge (`docs/infrastructure/terraform.md`).
 - No release job, no changelog generation, no version bumping: `CHANGELOG.md` is written by hand.
 - See `docs/infrastructure/cicd.md`.

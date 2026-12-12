@@ -7,9 +7,11 @@
 # Funnel maps 443 to this port and nothing else.
 #
 # Backends are F3.1's systemd user units on fixed loopback ports:
-#   8101 api-webhook   8102 api-client   8104 pipeline
-#   8105 activity      8106 destination
+#   8101 api-webhook (webhooks)   8102 api-client (OAuth callbacks only)
 # and one that is not FitGlue: 8795, the Jarvis phone API (/phone/*).
+# pipeline (8104), activity (8105) and destination (8106) are not routed: their
+# messages come from the on-box SQLite queue in-process (the Pub/Sub push
+# routes went with the cloud in F4).
 #
 # Validate:  caddy validate --config deploy/box/caddy/Caddyfile
 # Run:       systemctl --user start fitglue-caddy   (deploy/box/fitglue-caddy.service)
@@ -60,27 +62,6 @@ http://:8100 {
 	handle_path /fg/webhook/* {
 		rewrite * /api/webhooks{uri}
 		reverse_proxy 127.0.0.1:8101
-	}
-
-	# Pub/Sub push subscriptions. Each service keeps its own OIDC token check.
-	# /fg/pubsub/pipeline/raw -> 8104 /pubsub/raw  (also run, enriched)
-	handle_path /fg/pubsub/pipeline/* {
-		rewrite * /pubsub{uri}
-		reverse_proxy 127.0.0.1:8104
-	}
-	# /fg/pubsub/activity/roundup -> 8105 /pubsub/roundup
-	handle_path /fg/pubsub/activity/* {
-		rewrite * /pubsub{uri}
-		reverse_proxy 127.0.0.1:8105
-	}
-	# destination's push handler is mounted at "/": /fg/pubsub/destination/ -> 8106 /
-	# (the exact path without a trailing slash is accepted too)
-	handle_path /fg/pubsub/destination/* {
-		reverse_proxy 127.0.0.1:8106
-	}
-	handle /fg/pubsub/destination {
-		rewrite * /
-		reverse_proxy 127.0.0.1:8106
 	}
 
 	# OAuth callbacks for `fitgluectl connect`. internal/oauthflow builds the

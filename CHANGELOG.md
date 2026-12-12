@@ -5,6 +5,26 @@ Hand-written since F1.8 of the single-user conversion; entries below
 
 ## Unreleased
 
+### chore!: remove the code that only existed for the cloud deployment (F4b)
+
+The cloud deployment was torn down on 2026-12-12 (#139). Deleted:
+
+- The Cloud Pub/Sub publisher (`PubSubAdapter`) and the `FITGLUE_QUEUE=pubsub`
+  switch: `pubsub.NewPublisherFromEnv(ctx, logger)` always opens the on-box
+  queue. The package keeps the `Publisher` interface, topic constants and
+  CloudEvent helpers. `cloud.google.com/go/pubsub` is out of `go.mod`.
+- Pub/Sub push OIDC auth (`infra.PubSubPushAuth`, `PUBSUB_PUSH_AUDIENCE`,
+  `PUBSUB_PUSH_SERVICE_ACCOUNT`) and the HTTP push routes it guarded
+  (pipeline `/pubsub/{raw,run,enriched}`, activity `/pubsub/roundup`,
+  destination `/`). The handlers stay; the queue calls them in-process.
+  destination now serves `/health`.
+- Caddy's `/fg/pubsub/*` routes.
+- `fitgluectl migrate-firestore` and `fitglue-migrate-firestore.service`.
+- `deploy/box/cutover.sh` and `scripts/setup_oidc.sh`.
+- Docs rewritten to the box as the only deployment: CLAUDE.md, README,
+  CONTRIBUTING, `box-deploy`, `box-ingress`, `box-secrets`, `connect-sources`,
+  `cicd`, `terraform`. `box-cutover.md` is marked as history.
+
 ### fix!: the OAuth callback answers with its own page, not a redirect to /app
 
 - `GET /api/v2/oauth/{provider}/callback` (and `/auth/{provider}/callback`)

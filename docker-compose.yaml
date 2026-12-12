@@ -11,7 +11,6 @@ services:
       - "8080:8080"
     environment:
       - PORT=8080
-      - FITGLUE_QUEUE=pubsub
       # Static bearer auth (rethink F2.2): api-client refuses to start without both.
       - FITGLUE_API_TOKEN=${FITGLUE_API_TOKEN:-local-dev-token}
       - FITGLUE_OWNER_UID=${FITGLUE_OWNER_UID:-local-owner}
@@ -25,7 +24,6 @@ services:
       - "8083:8080"
     environment:
       - PORT=8080
-      - FITGLUE_QUEUE=pubsub
 
   user:
     build:
@@ -36,7 +34,6 @@ services:
       - "50051:8080"
     environment:
       - PORT=8080
-      - FITGLUE_QUEUE=pubsub
 
   pipeline:
     build:
@@ -47,7 +44,6 @@ services:
       - "50053:8080"
     environment:
       - PORT=8080
-      - FITGLUE_QUEUE=pubsub
 
   activity:
     build:
@@ -58,7 +54,6 @@ services:
       - "50054:8080"
     environment:
       - PORT=8080
-      - FITGLUE_QUEUE=pubsub
 
   destination:
     build:
@@ -67,4 +62,3 @@ services:
         SERVICE_NAME: destination
     environment:
       - PORT=8080
-      - FITGLUE_QUEUE=pubsub

@@ -1,27 +1,24 @@
 # Running FitGlue on the box
 
-Since rethink F3.1 the six services run as systemd **user** units on the
-Jarvis box, as static binaries, against the same Firestore and GCS in
-`fitglue-server-prod` that Cloud Run uses. Messages between services go through an
-SQLite queue on the box (see "The on-box queue" below). This guide is the box side; the
-cloud side (Pub/Sub subscriptions, Strava/Fitbit/Hevy callbacks, the scheduler
-jobs, the parkrun agent) is re-pointed in F3.4 — `docs/guides/box-cutover.md`,
-`deploy/box/cutover.sh` — and torn down in F4.
+FitGlue runs only on the Jarvis box: six systemd **user** units running static
+binaries, with every document and every message between services in one SQLite
+file on the box (see "The on-box document store" and "The on-box queue" below).
+The only things left in Google Cloud are two GCS buckets, the `fitglue-box`
+service account that writes to them, DNS and Firebase Hosting for
+`fitglue.tech` ("What is still cloud"). The Cloud Run deployment was cut over
+in F3.4 (`docs/guides/box-cutover.md`, history) and torn down in F4 (2026-12-12).
 
 ```
 internet ── Tailscale Funnel (443, F3.3) ── Caddy 127.0.0.1:8100 ──┐
                                                                    │  /fg/webhook/*          → 8101 api-webhook
                                                                    │  /fg/oauth/*            → 8102 api-client
-                                                                   │  /fg/pubsub/pipeline/*  → 8104 /pubsub/*
-                                                                   │  /fg/pubsub/activity/*  → 8105 /pubsub/*
-                                                                   │  /fg/pubsub/destination → 8106 /
                                                                    ▼
           api-webhook 8101 ─┐
           api-client  8102 ─┘─ gRPC over loopback ─► user 8103, pipeline 8104, activity 8105
                                                      destination 8106 ─► user, activity
                                                             │
-                         SQLite queue ~/.local/share/fitglue/fitglue.db (on box)
-                                   Firestore · GCS (still Google Cloud)
+             SQLite ~/.local/share/fitglue/fitglue.db (docs table + queue, on box)
+                                   GCS (still Google Cloud)
 ```
 
 Nothing listens on anything but `127.0.0.1`. The only way in from outside is
@@ -36,13 +33,12 @@ Fixed; Caddy and the units' `*_SERVICE_URL` settings depend on them.
 | 8101 | `fitglue-api-webhook` | HTTP | user, pipeline, activity |
 | 8102 | `fitglue-api-client` | HTTP (bearer token) | user, pipeline, activity |
 | 8103 | `fitglue-user` | gRPC | — |
-| 8104 | `fitglue-pipeline` | gRPC + HTTP (`/pubsub/raw`, `/pubsub/run`, `/pubsub/enriched`, `/internal/parkrun-*`, `/health`) | user |
-| 8105 | `fitglue-activity` | gRPC + HTTP (`/pubsub/roundup`, `/health`) | — (POSTs `SITE_EXPORT_HOOK_URL` on the box after site exports) |
-| 8106 | `fitglue-destination` | HTTP (`/` = Pub/Sub push) | user, activity |
+| 8104 | `fitglue-pipeline` | gRPC + HTTP (`/internal/parkrun-*`, `/health`); queue consumer | user |
+| 8105 | `fitglue-activity` | gRPC + HTTP (`/health`); queue consumer | — (POSTs `SITE_EXPORT_HOOK_URL` on the box after site exports) |
+| 8106 | `fitglue-destination` | HTTP (`/health`); queue consumer | user, activity |
 
 gRPC between services is plaintext on loopback (`infra.GRPCDial` strips the
-`http://` and dials insecure). On Cloud Run the same code path used TLS + an
-OIDC token; the trust boundary here is the loopback interface.
+`http://` and dials insecure); the trust boundary is the loopback interface.
 
 ## Files
 
@@ -50,8 +46,8 @@ OIDC token; the trust boundary here is the loopback interface.
 |---|---|
 | `deploy/box/fitglue-<svc>.service` | one user unit per service: `ExecStart=%h/work/fitglue-server/bin/<svc>`, fixed non-secret env, journald, `Restart=on-failure` |
 | `deploy/box/fitglue.target` | wants the six services and the four timers; `start`/`stop` it to move them together |
-| `deploy/box/fitglue-roundup-{weekly,monthly,yearly}.timer` (+ `.service`) | the Cloud Scheduler jobs, as user timers (F3.4): each runs `bin/fitgluectl trigger roundup …` |
-| `deploy/box/cutover.sh` | the cut-over runbook as a script: `--check`, `--start`, `--pubsub`, `--parkrun`, `--strava`, `--scale-down-cloud`, `--rollback` |
+| `deploy/box/fitglue-roundup-{weekly,monthly,yearly}.timer` (+ `.service`) | the roundup triggers (were Cloud Scheduler jobs): each runs `bin/fitgluectl trigger roundup …` |
+| `deploy/box/fitglue-snapshot.timer` (+ `.service`) | 03:00 `fitgluectl snapshot` of the SQLite file for the backup |
 | `deploy/box/install.sh` | symlinks the units into `~/.config/systemd/user/`, `daemon-reload`, enables the target (`--no-enable` to skip) |
 | `deploy/box/fitglue.env.example` | every key `~/.jarvis/fitglue.env` must hold, with comments, no values |
 | `deploy/box/caddy/`, `deploy/box/fitglue-caddy.service`, `deploy/box/funnel.md` | the ingress (F3.3, `docs/guides/box-ingress.md`); separate lifecycle, not part of `fitglue.target` |
@@ -71,7 +67,7 @@ the symlink itself, not just the `default.target.wants` entry — re-run
 ## Environment: what lives where
 
 **In the unit file** (non-secret, fixed by the deployment, same on every
-box): `PORT`, `SERVICE_NAME` (Sentry server name; Cloud Run had `K_SERVICE`),
+box): `PORT`, `SERVICE_NAME` (Sentry server name),
 `*_SERVICE_URL=http://127.0.0.1:<port>` for the services it calls,
 `PROJECT_ID` and `GOOGLE_CLOUD_PROJECT` (`fitglue-server-prod`),
 `ENVIRONMENT=prod`, `LOG_LEVEL=info`, `GOOGLE_APPLICATION_CREDENTIALS`, and
@@ -85,7 +81,6 @@ per service:
 
 **In `~/.jarvis/fitglue.env`** (`EnvironmentFile=`, loaded by every unit; a
 key set there overrides the unit): `FITGLUE_API_TOKEN`, `FITGLUE_OWNER_UID`,
-`PUBSUB_PUSH_AUDIENCE` (+ optional `PUBSUB_PUSH_SERVICE_ACCOUNT`),
 `OAUTH_STATE_SECRET`, `FITGLUE_PUBLIC_BASE_URL` (`API_URL` is the legacy
 fallback), `SITE_EXPORT_HOOK_URL` (+ optional `SITE_EXPORT_BUCKET`,
 `SITE_EXPORT_DISABLED`), the provider
@@ -97,9 +92,6 @@ where each value came from, how to rotate one and the OAuth callback base are
 in [`box-secrets.md`](box-secrets.md). `deploy/box/env-check.sh` reports what
 is missing (names only). The deployment keys the units fix are repeated in the
 file so a shell running `fitgluectl` can source it; keep the two in step.
-
-Cloud Run also set `DESTINATION_SERVICE_URL` on pipeline; nothing reads it, so
-the units do not carry it.
 
 The file is in systemd's format, not shell: no inline comments, no `export`.
 
@@ -114,23 +106,18 @@ make deploy-box    # build-box; systemctl --user daemon-reload; restart the
                    # fitglue-*.service units that are *active*
 make status-box    # systemctl --user list-units fitglue.target fitglue-*.service
 
-deploy/box/install.sh                 # first time on a box; enables fitglue.target
-deploy/box/cutover.sh --start         # cutover (F3.4): enable --now fitglue.target + health waits
-systemctl --user stop fitglue.target  # everything down
+deploy/box/install.sh                  # first time on a box; enables fitglue.target
+systemctl --user start fitglue.target  # everything up
+systemctl --user stop fitglue.target   # everything down
+systemctl --user reload fitglue-caddy  # after a Caddyfile change (deploy-box does not touch Caddy)
 
 journalctl --user -u fitglue-pipeline -f            # one service
 journalctl --user -u 'fitglue-*' --since -1h        # all of them
 journalctl --user -u fitglue-api-client -p warning  # warnings and worse
 ```
 
-`make deploy-box` restarts only units that are running. It never starts a
-stopped one, so while Cloud Run is still the live deployment you can build and
-deploy freely without a box pipeline competing for Pub/Sub messages. Starting
-the pipeline/destination/activity units while the Cloud Run subscriptions
-still point at Cloud Run is harmless to them (Pub/Sub only pushes where the
-subscription says) but pointless; starting api-webhook on the box before the
-Strava/Fitbit callbacks move is likewise a no-op. The dangerous combination is
-the other way round: both deployments subscribed to the same topics.
+`make deploy-box` restarts only units that are running; it never starts a
+stopped one.
 
 `loginctl show-user jarvis -p Linger` is `yes`, so the user manager and these
 units survive logout and come back after a reboot once `fitglue.target` is
@@ -155,40 +142,37 @@ import to `firestore "github.com/fitglue/server/src/go/pkg/docstore"`.
   `CollectionGroup`, `StartAfter`, counts and transactions work.
 - **Queries filter in Go** after reading one collection's rows: one user,
   a few thousand documents.
-- **Switch-over:** `systemctl --user start fitglue-migrate-firestore.service`
-  runs `fitgluectl migrate-firestore --apply`: every Firestore document, every
-  sub-collection, then a count per collection, Firestore vs box (journal).
-  Re-runnable: unchanged documents are skipped; one changed on the box since
-  keeps its box fields. Firestore itself is untouched (read only) until F4.
+- **Switch-over (history):** a one-off copy from Cloud Firestore filled the
+  table on 2026-11-18. The copy command and Cloud Firestore itself went in F4
+  (2026-12-12); a final export is archived on the box.
 - **Backup:** `fitglue-snapshot.timer` (03:00) runs `fitgluectl snapshot`
   (`VACUUM INTO`) to `~/.jarvis/fitglue-snapshot/fitglue.db`, which the
   03:30 restic backup of `~/.jarvis` takes. Restore = stop `fitglue.target`,
   copy the snapshot over `FITGLUE_DB`, delete the `-wal`/`-shm` files, start.
-- **Rollback** is a redeploy of the commit before this one: the services read
-  Firestore again, without anything written on the box since.
+- **There is no other live copy:** the snapshot is the backup.
 
 ## The on-box queue (replaced Cloud Pub/Sub, 2026-11-18)
 
-The services no longer publish to Cloud Pub/Sub. Each message goes into
+Each message between services goes into
 the `queue_messages` table of one SQLite file,
 `~/.local/share/fitglue/fitglue.db` (`FITGLUE_DB`, set in each unit; WAL
 mode, pure-Go driver, so `make build-box` stays static). The consuming
-service delivers it in-process to the same push handler, with the same push
-envelope, so no handler changed
+service delivers it in-process to its handler, wrapped in the Pub/Sub push
+envelope the handlers were written for
 (`pkg/infrastructure/localqueue`):
 
 | Topic | Consumer (in-process) | Handler | Backoff | Dead after |
 |---|---|---|---|---|
-| `topic-raw-activity` | pipeline | `/pubsub/raw` | 10 s → 10 min | 150 |
-| `topic-pipeline-activity` | pipeline | `/pubsub/run` | 30 s → 10 min | 5 |
-| `topic-enrichment-lag` | pipeline | `/pubsub/run` | 60 s → 10 min | 100 |
-| `topic-enriched-activity` | pipeline | `/pubsub/enriched` | 10 s → 10 min | 150 |
-| `topic-destination-upload` | destination | `/` | 10 s → 10 min | 150 |
-| `topic-roundup-trigger` | activity | `/pubsub/roundup` | 60 s → 10 min | 150 |
+| `topic-raw-activity` | pipeline | splitter (`SplitByPipeline`) | 10 s → 10 min | 150 |
+| `topic-pipeline-activity` | pipeline | enricher (`EnrichActivityHTTP`) | 30 s → 10 min | 5 |
+| `topic-enrichment-lag` | pipeline | enricher (`EnrichActivityHTTP`) | 60 s → 10 min | 100 |
+| `topic-enriched-activity` | pipeline | router (`RouteActivity`) | 10 s → 10 min | 150 |
+| `topic-destination-upload` | destination | `UploadExecutor.HandlePubSubPush` | 10 s → 10 min | 150 |
+| `topic-roundup-trigger` | activity | `HandleRoundupTrigger` | 60 s → 10 min | 150 |
 
-The backoffs and dead-letter counts are `terraform/pubsub.tf`'s retry and
-dead-letter policies. Where a subscription had no dead-letter policy, 150
-attempts (about a day at the 10-minute cap) stands in for Pub/Sub's retention.
+The backoffs and dead-letter counts are the retry and dead-letter policies the
+Cloud Pub/Sub subscriptions had. Where a subscription had no dead-letter policy,
+150 attempts (about a day at the 10-minute cap) stands in for Pub/Sub's retention.
 
 - **Ack/nack:** a 2xx response deletes the row. Anything else, or a panic,
   schedules a redelivery with doubling backoff. At the limit the row is kept
@@ -203,9 +187,6 @@ attempts (about a day at the 10-minute cap) stands in for Pub/Sub's retention.
 - **Publishers:** api-webhook, api-client, pipeline, activity and destination,
   plus `fitgluectl trigger`/`reconcile --apply` and `showcase-reboost`.
   `fitgluectl` uses the same default path, so a shell needs nothing extra.
-- **`FITGLUE_QUEUE=pubsub`** puts back the Cloud Pub/Sub publisher and turns
-  off the in-process consumers. docker-compose sets it, because separate
-  containers cannot share the file.
 
 ```bash
 bin/fitgluectl queue              # per topic: ready, waiting (backing off), in flight, dead, oldest
@@ -213,100 +194,38 @@ bin/fitgluectl queue --dead       # dead letters, newest first, with the last er
 bin/fitgluectl queue retry <id>   # put one back, due now, attempts reset
 ```
 
-The file holds only messages in flight, so it is close to empty most of the
-time. Nothing needs backing up yet. That changes when Firestore moves into the
-same file.
+The queue table holds only messages in flight, so it is close to empty most
+of the time; the documents in the same file are what the snapshot protects.
 
-## Pub/Sub push authentication (legacy routes)
+## Internal endpoints
 
-The push routes below still exist so that messages already in Cloud Pub/Sub
-when the queue went live get delivered. Nothing new arrives on them.
-
-On Cloud Run the push endpoints were protected by IAM: each subscription
-minted an OIDC token for its service account and Cloud Run rejected requests
-without a valid one before they reached the code. **The services never checked
-the token themselves.** On the box they are reachable from the internet
-through Funnel, so the check moved into the process:
-
-- `infra.PubSubPushAuthFromEnv` wraps every push handler (pipeline `/pubsub/*`,
-  activity `/pubsub/roundup`, destination `/`).
-- `PUBSUB_PUSH_AUDIENCE` unset → pass-through (Cloud Run, docker-compose).
-- Set → the request must carry `Authorization: Bearer <google OIDC token>`
-  that `idtoken.Validate` accepts for exactly that audience; 401 if missing,
-  403 if invalid. With `PUBSUB_PUSH_SERVICE_ACCOUNT` also set, the token's
-  verified `email` claim must be that account.
-
-The audience is a fixed string, not derived from the request, because Caddy
-rewrites the path (`/fg/pubsub/pipeline/raw` → `/pubsub/raw`) and Pub/Sub's
-default audience is the full push URL, which would differ per subscription.
-**F3.4 sets the same explicit audience on every push subscription** (`terraform/pubsub.tf`, `local.box_pubsub_audience`):
-
-```hcl
-push_config {
-  push_endpoint = "https://jarvis.tail3065f7.ts.net/fg/pubsub/pipeline/raw"
-  oidc_token {
-    service_account_email = google_service_account.cloud_run_sa["pipeline"].email # unchanged
-    audience              = "https://jarvis.tail3065f7.ts.net/fg/pubsub"          # == PUBSUB_PUSH_AUDIENCE
-  }
-}
-```
-
-and `~/.jarvis/fitglue.env` has `PUBSUB_PUSH_AUDIENCE=https://jarvis.tail3065f7.ts.net/fg/pubsub`
-(`cutover.sh --check` fails on any other value). The signing account stays the per-service `cr-<svc>-sa` that
-`pubsub.tf` already names — F3.2 deliberately kept `fitglue-box` out of push
-signing, so no new IAM is needed. Those accounts go away with Cloud Run in
-F4, at which point the subscriptions move to one account (and
-`PUBSUB_PUSH_SERVICE_ACCOUNT` becomes a single shared value); until then a
-pin would have to be per unit, so leave it unset.
-
-The pipeline's `/internal/parkrun-*` endpoints are separate: they verify the
-box parkrun agent's token against `https://<Host header>`. Once the agent
-calls `http://127.0.0.1:8104` directly (F3.4e) it mints its token for
-audience `https://127.0.0.1:8104` — derived from the URL's host in
-`parkrun_agent.py`, no server change (`box-cutover.md` §4).
+The pipeline's `/internal/parkrun-*` endpoints verify the box parkrun agent's
+Google identity token against `https://<Host header>`. The agent calls
+`http://127.0.0.1:8104` directly and mints its token for audience
+`https://127.0.0.1:8104` (`parkrun_agent.py`). Caddy does not route them.
 
 ## What is still cloud
 
-Everything stateful:
+- **GCS** — `fitglue-server-prod-artifacts` (FIT files, payloads, activity
+  records), `fitglue-server-prod-showcase-assets` (images; served as
+  `https://assets.fitglue.tech` through a Firebase Hosting redirect).
+- **DNS and Firebase Hosting** for `fitglue.tech`.
+- **Google Health API** OAuth client (project `fitglue-server-prod`).
 
-- **Firestore** (`fitglue-server-prod`) — all data.
-- **GCS** — `fitglue-server-prod-artifacts` (FIT files, payloads),
-  `fitglue-server-prod-showcase-assets` (images; served as
-  `https://assets.fitglue.tech`).
-- ~~Pub/Sub~~ — replaced by the on-box queue (2026-11-18, below). The topics
-  and push subscriptions still exist in `terraform/pubsub.tf`, and the push
-  routes still work, so anything already queued in Google drains through
-  Caddy; nothing on the box publishes there any more. Deleting them waits for
-  F4.
-- **Secret Manager** — read by nothing on the box since F3.5 (`fitglue.env`
-  has the values); the secrets and `terraform/secrets.tf` go in F4.2.
-- **Cloud Run** — until F3.4's cut-over makes it unreachable (`cutover.sh
-  --scale-down-cloud`) and F4 deletes it. The
-  `parkrun-fetcher` service is dead weight (WAF-walled); the box agent
-  replaced it.
-- ~~Cloud Scheduler~~ — replaced by the `fitglue-roundup-*` user timers (F3.4f);
-  `terraform/scheduler.tf` is gone. The parkrun results check went too (2026-11-16):
-  Jarvis's parkrun agent fetches results and calls `/internal/parkrun-expire`.
-- **DNS, the Firebase site, the assets load balancer** — S4/F4.
+All of it is in `terraform/`, applied by hand from the box with James's ADC
+(`docs/infrastructure/terraform.md`). The services' identity is the
+`fitglue-box` service-account key at `~/.jarvis/fitglue-box-sa.json`:
+`storage.objectAdmin` on the two buckets, nothing else.
 
-Identity for all of it is the `fitglue-box` service account key at
-`~/.jarvis/fitglue-box-sa.json` (F3.2: datastore.user, pubsub
-publisher/subscriber, objectAdmin on the two buckets,
-run.invoker on the Cloud Run pipeline). A unit can be run against the box's
-gcloud ADC instead by dropping in `UnsetEnvironment=GOOGLE_APPLICATION_CREDENTIALS`
-— fine for a smoke test, not for the live deployment.
+Gone in F4 (2026-12-12): Cloud Run, Pub/Sub, Firestore, Secret Manager, Cloud
+Scheduler, Artifact Registry, the per-service accounts and the CircleCI deploy.
 
-## Smoke test without cutting over
+## Smoke test
 
-Safe at any time: `user` and `api-client` only read Firestore.
+`user` and `api-client` only read:
 
 ```bash
-deploy/box/install.sh --no-enable
-systemctl --user start fitglue-user.service fitglue-api-client.service
 curl -s -H "Authorization: Bearer $(grep ^FITGLUE_API_TOKEN= ~/.jarvis/fitglue.env | cut -d= -f2-)" \
   http://127.0.0.1:8102/api/v2/users/me
-systemctl --user stop fitglue-user.service fitglue-api-client.service
+for p in 8104 8105 8106; do curl -s -o /dev/null -w "$p %{http_code}\n" http://127.0.0.1:$p/health; done
 ```
-
-Do **not** start `pipeline`, `destination`, `activity` or `api-webhook` for a
-test while Cloud Run is live unless you want two consumers.

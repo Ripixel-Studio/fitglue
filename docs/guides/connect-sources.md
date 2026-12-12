@@ -24,14 +24,13 @@ Slack):
 |---|---|---|
 | `FITGLUE_OWNER_UID` | `connect`, `connections` | the owner's `users/{uid}` document id (F2.1). `--uid` overrides. |
 | `OAUTH_STATE_SECRET` | `connect <oauth provider>` | **must be the value api-client runs with** — the callback verifies the state with it; a mismatch redirects with `error=invalid_state_signature`. |
-| `FITGLUE_PUBLIC_BASE_URL` | `connect` | public origin of api-client, no trailing slash. Falls back to `API_URL` (the Cloud Run name). The callback is `<base>/api/v2/oauth/<provider>/callback`; it must match what the provider's developer app has registered. On the box the base is `https://jarvis.tail3065f7.ts.net/fg`, so register `https://jarvis.tail3065f7.ts.net/fg/api/v2/oauth/<provider>/callback`. |
+| `FITGLUE_PUBLIC_BASE_URL` | `connect` | public origin of api-client, no trailing slash. Falls back to `API_URL` (legacy). The callback is `<base>/api/v2/oauth/<provider>/callback`; it must match what the provider's developer app has registered. On the box the base is `https://jarvis.tail3065f7.ts.net/fg`, so register `https://jarvis.tail3065f7.ts.net/fg/api/v2/oauth/<provider>/callback`. |
 | `GOOGLEHEALTH_CLIENT_ID`, `STRAVA_CLIENT_ID`, `FITBIT_CLIENT_ID`, `GITHUB_CLIENT_ID`, `SPOTIFY_CLIENT_ID` | `connect <that provider>` | only the id is needed to print a URL; the secret is used by the callback's token exchange, on the server side. |
-| `PROJECT_ID` | `connect hevy/intervals`, `connections` | Firestore project; defaults to `fitglue-server-prod`. `--project` overrides. |
+| `FITGLUE_DB` | `connect hevy/intervals`, `connections` | the box's SQLite file (docs table); defaults to `~/.local/share/fitglue/fitglue.db`, which is what the units use. `PROJECT_ID`/`--project` are still accepted and ignored. |
 
-Firestore access uses Application Default Credentials (`gcloud auth
-application-default login`, or the service-account key the box already has).
-`connect <oauth provider>` never opens Firestore — printing a URL is
-side-effect free — so it needs no credentials at all.
+The store is the docs table in the box's SQLite file, so no cloud credentials
+are involved. `connect <oauth provider>` never opens it — printing a URL is
+side-effect free.
 
 ## What is connected right now
 
@@ -79,9 +78,8 @@ is the same command; the callback overwrites the integration document.
   from connecting. One subscription exists for the app; its `callback_url` is
   `<public base>/api/webhooks/strava` and the verify token is
   `STRAVA_WEBHOOK_VERIFY_TOKEN`. On the box the callback is
-  `https://jarvis.tail3065f7.ts.net/fg/webhook/strava` and
-  `deploy/box/cutover.sh --strava` does the re-point (`box-cutover.md` §5).
-  By hand, to inspect / re-point it when the base URL changes:
+  `https://jarvis.tail3065f7.ts.net/fg/webhook/strava`. To inspect / re-point
+  it when the base URL changes:
   ```bash
   # view
   curl -G https://www.strava.com/api/v3/push_subscriptions \
@@ -261,12 +259,12 @@ The rest of this section describes it as it was.
   `?verify=<code>` and expects 204 (`api-webhook` returns 204 on a match, 404
   otherwise). Change the endpoint there when the public base URL changes:
   on the box it is `https://jarvis.tail3065f7.ts.net/fg/webhook/fitbit`
-  (`box-cutover.md` §6).
+  (`box-cutover.md` §6 has the history).
 - **Per-user subscription is a separate API call and nothing in the Go code
   makes it** (the old guide's claim that the web app did it automatically was
   wrong; `services/api-webhook/.../fitbit` only verifies and receives). After
   connecting, subscribe the owner's activities once, with the stored access
-  token (take it from Firestore; it expires in 8h, so do this soon after
+  token (take it from the docs table, `users/{uid}/integrations/fitbit`; it expires in 8h, so do this soon after
   connecting):
   ```bash
   curl -X POST -H "Authorization: Bearer <access_token>" \

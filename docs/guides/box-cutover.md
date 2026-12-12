@@ -1,5 +1,11 @@
 # Cut-over: pointing the inputs at the box (F3.4)
 
+> **History.** This is the runbook for the one-time cut-over (November 2026).
+> The cloud side it re-points (Pub/Sub, Cloud Run, Cloud Scheduler) was torn
+> down in F4 on 2026-12-12, and `deploy/box/cutover.sh` and the `/fg/pubsub/*`
+> routes were deleted after it. Kept for the record; do not run any of it.
+> The current setup is `box-deploy.md` and `box-ingress.md`.
+
 The services are built and installed on the box (F3.1), the box has an
 identity (F3.2), a public door (F3.3) and — after F3.5 — its secrets. This
 guide moves the *inputs* there: Pub/Sub pushes, the scheduler jobs, the three

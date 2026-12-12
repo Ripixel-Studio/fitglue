@@ -2,8 +2,8 @@
 
 Since rethink F3.5 every secret the FitGlue services need lives in one file on
 the box, `~/.jarvis/fitglue.env`, loaded by each `fitglue-<svc>.service` unit
-through `EnvironmentFile=`. Secret Manager is no longer read by anything the
-box runs; it stays only until F4.2 deletes it with the Cloud Run services.
+through `EnvironmentFile=`. It is the only live copy: Secret Manager was
+deleted in F4 (2026-12-12).
 
 ## What lives where
 
@@ -11,15 +11,15 @@ box runs; it stays only until F4.2 deletes it with the Cloud Run services.
 |---|---|---|
 | Provider app credentials, webhook verify tokens, `OAUTH_STATE_SECRET`, `FITGLUE_API_TOKEN`, `FITGLUE_OWNER_UID` | `~/.jarvis/fitglue.env` (mode 600) | every unit; `fitgluectl` via a shell that sources it |
 | Deployment settings (`PROJECT_ID`, buckets, `ENVIRONMENT`, `LOG_LEVEL`, `ASSETS_BASE_URL`, `SITE_EXPORT_SLUG`, …) | the unit files, **and** repeated in `fitglue.env` so a shell running `fitgluectl` sees them. The unit value and the file value must agree; the file wins when they differ. | units, `fitgluectl` |
-| Per-box values (`PUBSUB_PUSH_AUDIENCE`, `FITGLUE_PUBLIC_BASE_URL`, `SITE_EXPORT_HOOK_URL`, `SENTRY_DSN`) | `fitglue.env` only | pipeline/activity/destination, api-client, activity |
-| Google Cloud identity | `~/.jarvis/fitglue-box-sa.json` (F3.2; `GOOGLE_APPLICATION_CREDENTIALS` in the units) | every unit. **It has no `secretmanager.secretAccessor`** and must not get one. |
-| Per-user integration tokens (Strava/Fitbit/Hevy… access + refresh tokens, Hevy API key) | Firestore `users/{uid}/integrations/*` | api-client, destination, pipeline — never env |
+| Per-box values (`FITGLUE_PUBLIC_BASE_URL`, `SITE_EXPORT_HOOK_URL`, `SENTRY_DSN`) | `fitglue.env` only | api-client, activity, all (Sentry) |
+| Google Cloud identity | `~/.jarvis/fitglue-box-sa.json` (F3.2; `GOOGLE_APPLICATION_CREDENTIALS` in the units) | every unit; it can only write objects in the two GCS buckets |
+| Per-user integration tokens (Strava/Fitbit/Hevy… access + refresh tokens, Hevy API key) | the docs table, `users/{uid}/integrations/*` | api-client, destination, pipeline — never env |
 | The schema: every key, with comments, no values | `deploy/box/fitglue.env.example` | you, and `deploy/box/env-check.sh` |
 
 Keys the example lists and the values written on 2026-10-25:
 
 - **From Secret Manager** (`fitglue-server-prod`, copied once under James's
-  own gcloud identity): `OAUTH_STATE_SECRET`,
+  own gcloud identity; Secret Manager itself is gone since F4): `OAUTH_STATE_SECRET`,
   `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_WEBHOOK_VERIFY_TOKEN`
   (← `strava-verify-token`), `FITBIT_CLIENT_ID`, `FITBIT_CLIENT_SECRET`,
   `FITBIT_OAUTH_CLIENT_SECRET` (same value as `FITBIT_CLIENT_SECRET`; the
@@ -39,9 +39,7 @@ Keys the example lists and the values written on 2026-10-25:
   API OAuth client James creates in `fitglue-server-prod`
   (`connect-sources.md` § Google Health). Read by api-client (callback token
   exchange), pipeline (token refresh) and `fitgluectl connect googlehealth`.
-- **Fixed values**: `PUBSUB_PUSH_AUDIENCE=https://jarvis.tail3065f7.ts.net/fg/pubsub`
-  (F3.4 sets the same audience on each push subscription),
-  `FITGLUE_PUBLIC_BASE_URL=https://jarvis.tail3065f7.ts.net/fg` (see below),
+- **Fixed values**: `FITGLUE_PUBLIC_BASE_URL=https://jarvis.tail3065f7.ts.net/fg` (see below),
   `API_URL=` (empty: the legacy fallback, unused),
   `SITE_EXPORT_HOOK_URL=http://127.0.0.1:8790/hooks/fitness-updated`,
   `SENTRY_DSN` (the DSN from `terraform/envs/prod.tfvars`), and the
@@ -74,7 +72,7 @@ deploy/box/env-check.sh --quiet  # just "ok" or the problems
 It diffs the file against `fitglue.env.example`: required keys missing or
 empty fail; optional keys (`API_URL`, `SENTRY_*`,
 `PARKRUN_FETCHER_URL`, `SITE_EXPORT_BUCKET`, `SITE_EXPORT_DISABLED`,
-`PUBSUB_PUSH_SERVICE_ACCOUNT`, `GOOGLE_CLIENT_*`) are reported, not failed;
+`GOOGLE_CLIENT_*`) are reported, not failed;
 keys in the file the example does not list are reported as info. Run it after
 every edit and before `make deploy-box`. The file is systemd's format: no
 `export`, no inline comments, no quotes unless the value has spaces, and
@@ -97,29 +95,15 @@ Slack, or run by an agent. `cut -d= -f1 ~/.jarvis/fitglue.env` lists the keys.
    box that Jarvis's own calls use, and the MCP connector config. If it is
    `OAUTH_STATE_SECRET`, any `fitgluectl connect` URL printed before the
    rotation is now invalid (`error=invalid_state_signature`) — print a new one.
-6. Secret Manager is **not** updated: it is retired. Until F4.2 removes it the
-   value there is stale, which is fine — nothing reads it.
 
 Rotation of a provider's *client secret* also needs the provider's console;
-the per-user access/refresh tokens in Firestore are untouched by this.
+the per-user access/refresh tokens in the docs table are untouched by this.
 
 ## Backup and loss
 
 `~/.jarvis` is in the restic set, so the file is backed up with the rest of
-the box. If it is lost before F4.2, the same values can be re-copied from
-Secret Manager with James's gcloud (`gcloud secrets versions access latest
---secret <id> --project fitglue-server-prod`, mapping in the header of
-`terraform/secrets.tf`); after F4.2, restic or the providers' consoles are
+the box. Before Secret Manager was deleted (F4, 2026-12-12) its last values were
+saved to a retired-secrets file next to this one in `~/.jarvis`; it is a
+fallback only, possibly stale. Otherwise restic and the providers' consoles are
 the only sources. `FITGLUE_API_TOKEN` and `OAUTH_STATE_SECRET` can simply be
 regenerated (then rotate as above).
-
-## Terraform
-
-`terraform/secrets.tf` and the `secret_key_ref` env blocks in `cloud_run.tf`
-are intentionally still there. The Cloud Run services keep running on their
-current revision until F4.1 deletes them; dropping the refs now would make the
-next `terraform apply` roll a revision with no secrets while Cloud Run is still
-the live deployment. `secrets.tf` carries a `RETIRED IN F4.2` header listing
-exactly what goes then. The `fitglue-box` service account never gets
-`secretmanager.secretAccessor`; the copy was a one-off under James's identity
-(decision 10).

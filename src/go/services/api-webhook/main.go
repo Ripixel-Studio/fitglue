@@ -70,7 +70,7 @@ func main() {
 	if projectID == "" {
 		projectID = "fitglue" // Fallback or development default
 	}
-	publisher, _, closePublisher, err := infraps.NewPublisherFromEnv(ctx, projectID, logger)
+	publisher, _, closePublisher, err := infraps.NewPublisherFromEnv(ctx, logger)
 	if err != nil {
 		logger.Error(ctx, "Failed to initialize publisher", "error", err)
 		os.Exit(1)

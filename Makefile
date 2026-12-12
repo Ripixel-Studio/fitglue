@@ -154,8 +154,7 @@ build-ctl:
 # `make deploy-box` is the whole deploy: build, reload units, restart the
 # service units above that are currently active (not fitglue-caddy, which is
 # F3.3's ingress and has its own lifecycle). It never *starts* a
-# stopped unit — cutover from Cloud Run is `systemctl --user start fitglue.target`,
-# done once in F3.4 (deploy/box/cutover.sh --start). Run it from
+# stopped unit — that is `systemctl --user start fitglue.target`. Run it from
 # ~/work/fitglue-server (the checkout the units' ExecStart points at). See
 # docs/guides/box-deploy.md. The roundup timers (F3.4) run
 # bin/fitgluectl, which build-box also produces; they need no restart.
@@ -250,7 +249,7 @@ docker:
 	done
 
 local:
-	@echo "Starting up 10 Cloud Run Emulators via Docker Compose..."
+	@echo "Starting the services via Docker Compose..."
 	docker-compose up --build
 
 local-down:

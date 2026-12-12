@@ -56,7 +56,7 @@ func main() {
 	defer gcsClient.Close()
 	blobStore := &GCSBlobStore{adapter: &gcsstorage.StorageAdapter{Client: gcsClient}}
 
-	pub, queue, closePub, err := infrapubsub.NewPublisherFromEnv(ctx, projectID, logger)
+	pub, queue, closePub, err := infrapubsub.NewPublisherFromEnv(ctx, logger)
 	if err != nil {
 		log.Fatalf("failed to init publisher: %v", err)
 	}
@@ -102,11 +102,7 @@ func main() {
 	grpc_health_v1.RegisterHealthServer(grpcServer, healthcheck)
 
 	mux := http.NewServeMux()
-	// On Cloud Run the platform verifies the push subscription's OIDC token;
-	// on the box PUBSUB_PUSH_AUDIENCE turns the check on here.
-	pushAuth := infra.PubSubPushAuthFromEnv(logger)
-	mux.HandleFunc("/pubsub/roundup", pushAuth.WrapFunc(svc.HandleRoundupTrigger))
-	// On the box the roundup trigger arrives through the SQLite queue, not a push.
+	// The roundup trigger arrives through the on-box SQLite queue, in-process.
 	if queue != nil {
 		if err := queue.Run(ctx, []localqueue.Subscription{
 			{Policy: localqueue.SubRoundupTrigger, Handler: http.HandlerFunc(svc.HandleRoundupTrigger)},
