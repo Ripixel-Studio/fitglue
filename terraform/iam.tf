@@ -1,22 +1,3 @@
-# circleci-web-deployer is fitglue-web's CI identity: it still deploys the
-# fitglue.tech Firebase Hosting redirect site (and, until F4.3 folds that into
-# this repo and archives fitglue-web, the Firestore rules — the database itself
-# was deleted at the F4 teardown, so that step now needs F4.3 first).
-
-# Service Usage Consumer - allows Firebase CLI to check API enablement status during deploy
-resource "google_project_iam_member" "web_deployer_service_usage_consumer" {
-  project = var.project_id
-  role    = "roles/serviceusage.serviceUsageConsumer"
-  member  = "serviceAccount:circleci-web-deployer@${var.project_id}.iam.gserviceaccount.com"
-}
-
-# Firebase Rules Admin - allows Firebase CLI to validate and deploy Firestore rules
-resource "google_project_iam_member" "web_deployer_firebase_rules_admin" {
-  project = var.project_id
-  role    = "roles/firebaserules.admin"
-  member  = "serviceAccount:circleci-web-deployer@${var.project_id}.iam.gserviceaccount.com"
-}
-
 # ──────────────────────────────────────────────────────────────────────────────
 # fitglue-box — the one identity the FitGlue services use on the Jarvis box
 # (personal-fitglue.md F3.2). Its key lives at ~/.jarvis/fitglue-box-sa.json on

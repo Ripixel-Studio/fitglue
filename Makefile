@@ -11,7 +11,7 @@ GO_SRC_DIR=src/go
 TS_SRC_DIR=src/typescript
 
 # --- Phony Targets ---
-.PHONY: all clean build build-ctl build-box deploy-box status-box test lint build-go test-go lint-go clean-go build-ts test-ts lint-ts typecheck-ts clean-ts plugin-source plugin-enricher plugin-destination lint-codebase lint-shared-modules tools build-tools-go build-tools-ts prepare prepare-go prepare-ts test-integration test-e2e test-coverage preflight bootstrap-owner
+.PHONY: all clean build build-ctl build-box deploy-box status-box deploy-hosting test lint build-go test-go lint-go clean-go build-ts test-ts lint-ts typecheck-ts clean-ts plugin-source plugin-enricher plugin-destination lint-codebase lint-shared-modules tools build-tools-go build-tools-ts prepare prepare-go prepare-ts test-integration test-e2e test-coverage preflight bootstrap-owner
 
 all: generate clean lint build test
 
@@ -189,6 +189,13 @@ deploy-box: build-box
 
 status-box:
 	@systemctl --user list-units --all --no-pager --plain 'fitglue.target' 'fitglue-*.service' 'fitglue-*.timer'
+
+# fitglue.tech (Firebase Hosting, default site of fitglue-server-prod): showcase
+# redirects to james.ripixel.co.uk/life, a stub index and the legal pages.
+# Uses the box's ADC (James's user credential). CHANNEL=<name> deploys a 1-day
+# preview channel instead of live. deploy/hosting/README.md.
+deploy-hosting:
+	deploy/hosting/deploy.sh $(CHANNEL)
 
 # --- Single-user bootstrap ---
 # FitGlue has one user. There is no sign-up path any more; the owner's user

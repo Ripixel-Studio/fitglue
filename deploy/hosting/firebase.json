@@ -1,0 +1,54 @@
+{
+  "hosting": {
+    "public": "public",
+    "cleanUrls": true,
+    "redirects": [
+      {
+        "regex": "^/@james/(?P<key>week-\\d{2}-\\d{4}|month-\\d{2}-\\d{4}|year-\\d{4})/?$",
+        "destination": "https://james.ripixel.co.uk/life/roundup/:key",
+        "type": 301
+      },
+      {
+        "regex": "^/@james/(?P<slug>[^/]+)/?$",
+        "destination": "https://james.ripixel.co.uk/life/activity/:slug/",
+        "type": 301
+      },
+      {
+        "regex": "^/@james(/.*)?$",
+        "destination": "https://james.ripixel.co.uk/life",
+        "type": 301
+      },
+      {
+        "regex": "^/showcase/.+$",
+        "destination": "https://james.ripixel.co.uk/life",
+        "type": 301
+      },
+      {
+        "source": "/showcase",
+        "destination": "https://james.ripixel.co.uk/life",
+        "type": 301
+      },
+      {
+        "regex": "^/@.*$",
+        "destination": "/",
+        "type": 302
+      },
+      {
+        "regex": "^/(features|how-it-works|about|changelog|contact|logo|login|help|guides|auth|app)(/.*)?$",
+        "destination": "/",
+        "type": 301
+      }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+          { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" }
+        ]
+      }
+    ]
+  }
+}

@@ -83,6 +83,8 @@ bin/fitgluectl reconcile [--since 14d] [--apply] [--json] # three-way check Hevy
 make build-box          # static linux/amd64 binaries for the 7 services + fitgluectl, bootstrap-owner → bin/
 make deploy-box         # build-box, daemon-reload, restart the fitglue-*.service units that are active
 make status-box         # systemctl --user list-units fitglue.target fitglue-*.service
+make deploy-hosting     # fitglue.tech (Firebase Hosting: showcase redirects + legal pages) from
+                        # deploy/hosting/ with the box's ADC; CHANNEL=<name> for a preview
 
 # Integration tests against deployed envs
 npm run test:dev        # Against dev environment
