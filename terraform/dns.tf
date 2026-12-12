@@ -23,22 +23,6 @@ resource "google_dns_managed_zone" "main" {
   ]
 }
 
-# Delegation for Dev subdomain (only in Prod)
-resource "google_dns_record_set" "dev_delegation" {
-  count        = var.environment == "prod" ? 1 : 0
-  managed_zone = google_dns_managed_zone.main.name
-  project      = var.project_id
-  name         = "dev.fitglue.tech."
-  type         = "NS"
-  ttl          = 300
-
-  rrdatas = [
-    "ns-cloud-d1.googledomains.com.",
-    "ns-cloud-d2.googledomains.com.",
-    "ns-cloud-d3.googledomains.com.",
-    "ns-cloud-d4.googledomains.com.",
-  ]
-}
 
 
 # Firebase Hosting Custom Domain
