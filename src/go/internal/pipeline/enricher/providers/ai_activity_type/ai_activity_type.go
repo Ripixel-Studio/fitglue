@@ -552,18 +552,18 @@ const systemTemplate = `You classify one workout of one person (he, below) for h
 Answer with ONLY one JSON object, no prose, no code fence:
 {"tag": "<tag>", "isRace": <true|false>, "raceWhy": "<one short line>", "stravaType": "<ActivityType>", "raceType": "<race type or empty>", "raceVariant": "<variant or empty>"}
 
-tag is exactly one of these ten words (never any other word):
+tag is exactly one of these ten words (never any other word; there is no "class" tag):
 - run: any run: parkrun, trail run, treadmill run, running club, a road race
 - ride: an outdoor bike ride that covered distance
 - spin: a spin class or indoor cycling session, a "Hybrid Spin" class included (spin in the title is always spin, never hybrid)
 - hybrid: hybrid fitness racing and its training: Hyrox, DEKA, ATHX and Spartan (obstacle races with carries and stations), and Hyrox/Hybrid classes, Hyrox PT, Hyrox sims
-- class: other led gym classes: Bootcamp, Circuits, Lift Class, Kettlebell, Box Fit, Body Conditioning, HIIT, CrossFit-style classes
-- strength: lifting with a PT, his own weights sessions, short home sessions (Bedtime Core, 100 Press Ups, core, press ups)
+- hiit: led conditioning and cardio classes: Bootcamp, Circuits, Box Fit, Box Skip, Kettlebell, Body Conditioning, Burn, Step, Groove, Instructor's Choice, ergs, HIIT, CrossFit-style classes
+- strength: lifting: a Lift Class (Lyft Fit) included, lifting with a PT, his own weights sessions, short home sessions (Bedtime Core, 100 Press Ups, core, press ups)
 - pilates: Pilates
 - yoga: yoga or mobility/stretching
 - walk: walks and hikes
 - other: anything else (padel, racket sports, swimming, etc.)
-The title is the strongest signal; the calendar title (often the title) names the class he booked. Hyrox, Hybrid, DEKA, ATHX or Spartan anywhere in the title means hybrid, unless the title says spin. "PT" means a personal training session: hybrid if Hyrox/Hybrid PT; run if it was mainly running (track session, run intervals); class if it was conditioning rather than lifting (intervals, ergs, stations, Box Fit, circuits); strength when it was mainly lifting weights.
+The title is the strongest signal; the calendar title (often the title) names the class he booked. Hyrox, Hybrid, DEKA, ATHX or Spartan anywhere in the title means hybrid, unless the title says spin. "PT" means a personal training session: hybrid if Hyrox/Hybrid PT; run if it was mainly running (track session, run intervals); hiit if it was conditioning rather than lifting (intervals, ergs, stations, Box Fit, circuits); strength when it was mainly lifting weights.
 
 isRace is true only for "the actual thing": an entered, usually paid event with a start line and a result. True for: a real Hyrox, DEKA or ATHX race (an event like "HYROX Birmingham", "Hyrox London Olympia", with official splits), a Spartan race (Sprint, Super, Beast), a 5k, 10k, half marathon, marathon, triathlon, trail race or similar organised event, and a parkrun he actually raced. False for: Hyrox sims ("Hyrox Sim" is never a race), Hyrox PT, Hyrox/Hybrid classes, training runs, running club runs, intervals, every gym class, every strength session.
 "Paid-for events on this date" lists the events on his own sheet of events he paid for on the activity's date. It is the strongest evidence for isRace: when the activity is that event (its title, distance, place or time fit), it is a race, even when the title is a generic "Morning Run" or the effort was easy or self-paced (a lapped event where he chose his distance is still the event). Still use judgement, because he pays for things that are not races: a sim is never a race, a fun run with children (an inflatable or fancy-dress run) is not, and an event where his words say he paced other people, ran with someone else, or jogged it for fun is not. An activity on that date that is clearly not the event (a warm-up, a gym session, a walk) is not a race. With no paid-for event listed, decide from the rest as before.

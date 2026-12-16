@@ -5,6 +5,17 @@ Hand-written since F1.8 of the single-user conversion; entries below
 
 ## Unreleased
 
+### feat!: retire the "class" activity tag; add "hiit"
+
+James, 2026-12-16: "class" never said what a session was. The site's tags are now
+run, ride, spin, hybrid, hiit, strength, pilates, yoga, walk, other.
+`activitytag.Rule` and the ai-activity-type prompt send a Lift Class (Lyft Fit) to
+strength, Hyrox classes stay hybrid, and the led conditioning classes (Bootcamp,
+Circuits, Box Fit, Kettlebell, Body Conditioning, Burn, Step, ergs) become hiit.
+"class" is not mapped as a legacy name: a stored class verdict is invalid, so
+the rule stands in until `fitgluectl classify --apply` asks Haiku again (it
+re-asks exactly those). Backfilled the same day.
+
 ### chore!: remove the code that only existed for the cloud deployment (F4b)
 
 The cloud deployment was torn down on 2026-12-12 (#139). Deleted:
