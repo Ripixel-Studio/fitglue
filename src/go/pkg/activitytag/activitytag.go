@@ -19,7 +19,7 @@ const (
 	Ride     = "ride"
 	Spin     = "spin"
 	Hybrid   = "hybrid" // Hyrox, DEKA, ATHX, Spartan: races, sims, classes, PT
-	Class    = "class"
+	Hiit     = "hiit"   // led conditioning classes: Bootcamp, Circuits, Box Fit, Kettlebell, Step, Burn
 	Strength = "strength"
 	Pilates  = "pilates"
 	Yoga     = "yoga"
@@ -28,7 +28,12 @@ const (
 )
 
 // Tags lists every valid tag, in the order the prompt presents them.
-var Tags = []string{Run, Ride, Spin, Hybrid, Class, Strength, Pilates, Yoga, Walk, Other}
+var Tags = []string{Run, Ride, Spin, Hybrid, Hiit, Strength, Pilates, Yoga, Walk, Other}
+
+// "class" was a tag until 2026-12-16, when James retired it: a lift class is
+// strength, a Hyrox class hybrid, the rest of the led classes hiit. It is not in
+// legacy because no one tag replaces it: a stored "class" verdict is invalid, so
+// the rule decides until `fitgluectl classify` asks Haiku again.
 
 // RuleModel is ActivityClassification.model for a verdict the rule made.
 const RuleModel = "rule"
@@ -103,8 +108,10 @@ var (
 	runTitle     = regexp.MustCompile(`(?i)\b(parkrun|run|running|jog|10k|half marathon|marathon)\b`)
 	otherTitle   = regexp.MustCompile(`(?i)\b(padel|tennis|squash|badminton|football|golf)\b`)
 	walkTitle    = regexp.MustCompile(`(?i)\b(walk|hike)\b`)
-	// A session named like a class is one, whatever Hevy filed it under.
-	classTitle = regexp.MustCompile(`(?i)\b(bootcamp|crossfit|hiit|stations?|compromised|intervals?|amrap|emom|circuits?|class|metcon|kettlebells?|box ?fit|body conditioning|ergshit)\b`)
+	// A session named like a led conditioning class is HIIT, whatever Hevy filed it under.
+	classTitle = regexp.MustCompile(`(?i)\b(bootcamp|crossfit|hiit|stations?|compromised|intervals?|amrap|emom|circuits?|class|metcon|kettlebells?|box ?fit|box skip|body conditioning|ergshit|burn|step|groove|instructor'?s choice)\b`)
+	// A lift class is lifting, not HIIT.
+	liftClassTitle = regexp.MustCompile(`(?i)\b(lift class|lyft fit|lift fit)\b`)
 	// Hevy's names for a run logged as a set.
 	runExercise = regexp.MustCompile(`(?i)^(running|trail running|treadmill|outdoor run)$`)
 
@@ -166,6 +173,8 @@ func ruleTag(in Input) string {
 		return Yoga
 	case otherTitle.MatchString(title):
 		return Other
+	case liftClassTitle.MatchString(title):
+		return Strength
 	case runTypes[t]:
 		return Run
 	case walkTypes[t]:
@@ -176,7 +185,7 @@ func ruleTag(in Input) string {
 		}
 		return Spin
 	case classTypes[t]:
-		return Class
+		return Hiit
 	case t == pbactivity.ActivityType_ACTIVITY_TYPE_WEIGHT_TRAINING || t == pbactivity.ActivityType_ACTIVITY_TYPE_WORKOUT:
 		return liftTag(in)
 	case runTitle.MatchString(title) && in.Distance > 0:
@@ -184,14 +193,14 @@ func ruleTag(in Input) string {
 	case walkTitle.MatchString(title):
 		return Walk
 	case classTitle.MatchString(title):
-		return Class
+		return Hiit
 	}
 	return Other
 }
 
 // liftTag is the website's LIFT_TYPES branch: a run logged as one running set is
-// a run, a class-named session is a class, cardio stations outweighing lifts make
-// a class; everything else, and every home WORKOUT, is strength.
+// a run, a class-named session is HIIT, cardio stations outweighing lifts make
+// it HIIT; everything else, and every home WORKOUT, is strength.
 func liftTag(in Input) string {
 	sets := in.Sets
 	if len(sets) > 0 {
@@ -207,7 +216,7 @@ func liftTag(in Input) string {
 		}
 	}
 	if classTitle.MatchString(in.Title) {
-		return Class
+		return Hiit
 	}
 	if in.Type == pbactivity.ActivityType_ACTIVITY_TYPE_WORKOUT {
 		return Strength
@@ -215,15 +224,15 @@ func liftTag(in Input) string {
 	if !in.HasSets {
 		// An index entry: counts only. Sets with no reps at all were stations.
 		if in.TotalSets > 0 && in.TotalReps == 0 {
-			return Class
+			return Hiit
 		}
 		if in.TotalSets == 0 {
-			return Class
+			return Hiit
 		}
 		return Strength
 	}
 	if len(sets) == 0 || (len(sets) == 1 && isStation(sets[0])) {
-		return Class
+		return Hiit
 	}
 	// A lone warm-up station first (five minutes on the bike) does not make it a class.
 	body := sets
@@ -248,7 +257,7 @@ func liftTag(in Input) string {
 		}
 	}
 	if stations+lifts > 0 && float64(stations)/float64(stations+lifts) > 0.5 {
-		return Class
+		return Hiit
 	}
 	return Strength
 }

@@ -132,7 +132,7 @@ func TestEnrichFallsBackToRule(t *testing.T) {
 
 func TestClassifyPassesLimitThrough(t *testing.T) {
 	c, err := Classify(context.Background(), &fakeAI{err: claude.ErrLimited}, Inputs{Title: "Bootcamp", Activity: &pbactivity.StandardizedActivity{Type: pbactivity.ActivityType_ACTIVITY_TYPE_CROSSFIT}})
-	if !errors.Is(err, claude.ErrLimited) || c.GetTag() != "class" {
+	if !errors.Is(err, claude.ErrLimited) || c.GetTag() != "hiit" {
 		t.Errorf("Classify = %v, %v", c, err)
 	}
 }
@@ -201,7 +201,7 @@ func TestPromptParkrunContext(t *testing.T) {
 	if !strings.Contains(system, "ACTIVITY_TYPE_CROSSFIT") || strings.Contains(system, "ACTIVITY_TYPE_UNSPECIFIED") {
 		t.Error("system prompt must list the types without UNSPECIFIED")
 	}
-	for _, tag := range []string{"run", "ride", "spin", "hybrid", "class", "strength", "pilates", "yoga", "walk", "other"} {
+	for _, tag := range []string{"run", "ride", "spin", "hybrid", "hiit", "strength", "pilates", "yoga", "walk", "other"} {
 		if !strings.Contains(system, "- "+tag+":") {
 			t.Errorf("system prompt misses tag %s", tag)
 		}

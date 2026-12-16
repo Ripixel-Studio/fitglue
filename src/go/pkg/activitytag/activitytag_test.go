@@ -48,14 +48,22 @@ func TestRuleTags(t *testing.T) {
 		{"hyrox pt", Input{Type: weights, Title: "Half Hyrox PT", HasSets: true, Sets: lifts(10)}, Hybrid, false},
 		{"hyrox sim is no race", Input{Type: crossfit, Title: "Hyrox Sim", RaceSplit: true}, Hybrid, false},
 		{"hyrox race", Input{Type: crossfit, Title: "HYROX Riverside", RaceSplit: true}, Hybrid, true},
-		{"bootcamp", Input{Type: crossfit, Title: "Bootcamp"}, Class, false},
-		{"hiit type", Input{Type: hiit, Title: "Thursday"}, Class, false},
-		{"box fit pt", Input{Type: weights, Title: "Box Fit PT", HasSets: true, Sets: lifts(4)}, Class, false},
+		{"bootcamp", Input{Type: crossfit, Title: "Bootcamp"}, Hiit, false},
+		{"hiit type", Input{Type: hiit, Title: "Thursday"}, Hiit, false},
+		{"box fit pt", Input{Type: weights, Title: "Box Fit PT", HasSets: true, Sets: lifts(4)}, Hiit, false},
+		// James, 2026-12-16: no "class" tag; a lift class is lifting, the rest of the
+		// led conditioning classes are HIIT.
+		{"lift class", Input{Type: crossfit, Title: "Lift Class"}, Strength, false},
+		{"lyft fit", Input{Type: weights, Title: "Lyft Fit", HasSets: true, Sets: lifts(2)}, Strength, false},
+		{"circuits", Input{Type: workout, Title: "Erg & Core Circuit", HasSets: true, Sets: lifts(2)}, Hiit, false},
+		{"step class", Input{Title: "Step Class"}, Hiit, false},
+		{"burn class", Input{Title: "Burn Class"}, Hiit, false},
+		{"instructor's choice", Input{Title: "Instructor's Choice"}, Hiit, false},
 		{"lifting pt", Input{Type: weights, Title: "Upper Body PT", HasSets: true, Sets: lifts(12)}, Strength, false},
 		{"home workout", Input{Type: workout, Title: "Bedtime Core", HasSets: true, Sets: []Set{{Name: "Plank", DurationSecs: 60}}}, Strength, false},
 		{"stations outweigh lifts", Input{Type: weights, Title: "Engine", HasSets: true, Sets: []Set{
 			{Name: "Row", DistanceMeters: 500}, {Name: "Ski", DistanceMeters: 500}, {Name: "Sled", DistanceMeters: 50}, {Name: "Lunge", Reps: 20},
-		}}, Class, false},
+		}}, Hiit, false},
 		{"run logged as a set", Input{Type: workout, Title: "Long one", HasSets: true, Sets: []Set{{Name: "Running", DistanceMeters: 21100}}}, Run, false},
 		{"pilates", Input{Type: pilates, Title: "Reformer"}, Pilates, false},
 		{"pilates title", Input{Type: workout, Title: "Glutes & Core Pilates"}, Pilates, false},
@@ -92,7 +100,7 @@ func TestValid(t *testing.T) {
 
 func TestForShowcasePrefersStoredClassification(t *testing.T) {
 	sc := &pbactivity.ShowcasedActivity{Title: "Bootcamp", ActivityType: crossfit}
-	if tag, race := ForShowcase(sc); tag != Class || race {
+	if tag, race := ForShowcase(sc); tag != Hiit || race {
 		t.Errorf("rule fallback = %s/%v", tag, race)
 	}
 	sc.Enrichments = &pbactivity.ActivityEnrichments{Classification: &pbactivity.ActivityClassification{Tag: "hyrox", IsRace: true}}
@@ -100,8 +108,16 @@ func TestForShowcasePrefersStoredClassification(t *testing.T) {
 		t.Errorf("stored = %s/%v", tag, race)
 	}
 	sc.Enrichments.Classification.Tag = "nonsense"
-	if tag, _ := ForShowcase(sc); tag != Class {
+	if tag, _ := ForShowcase(sc); tag != Hiit {
 		t.Errorf("invalid stored tag must fall back to the rule, got %s", tag)
+	}
+	// "class" is retired: a verdict that says it is re-decided, never kept.
+	sc.Enrichments.Classification.Tag = "class"
+	if tag, _ := ForShowcase(sc); tag != Hiit {
+		t.Errorf("a stored class verdict must fall back to the rule, got %s", tag)
+	}
+	if Valid("class") {
+		t.Error("class is no longer a tag")
 	}
 }
 
