@@ -484,11 +484,21 @@ func rebuildStrengthRecordsCommand(ctx context.Context, args []string, stdout, s
 		if err != nil {
 			return err
 		}
-		if sid == "" {
+		if sid == "" { // an older run did not record its upload: match by time
+			dur := time.Duration(0)
+			if ss := sc.GetActivityData().GetSessions(); len(ss) > 0 {
+				dur = time.Duration(ss[0].TotalElapsedTime * float64(time.Second))
+			}
+			sid, err = client.FindByTime(ctx, sc.GetStartTime().AsTime(), dur)
+		}
+		if err == nil && sid == "" {
 			fmt.Fprintf(stdout, "%s: no Strava copy\n", id)
 			continue
 		}
-		changed, err := rewriteStravaRecords(ctx, client, id, sid, plan.texts[id], f.apply, undo)
+		var changed bool
+		if err == nil {
+			changed, err = rewriteStravaRecords(ctx, client, id, sid, plan.texts[id], f.apply, undo)
+		}
 		switch {
 		case errors.Is(err, errStravaDailyLimit):
 			left = append(left, waiting[i:]...)
