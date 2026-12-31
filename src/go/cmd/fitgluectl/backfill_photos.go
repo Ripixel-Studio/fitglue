@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -552,6 +553,11 @@ func (c *stravaPhotoClient) Photos(ctx context.Context, stravaID string) ([]stra
 
 // get makes one paced GET against the Strava API and returns the body of a 200.
 func (c *stravaPhotoClient) get(ctx context.Context, path string) ([]byte, error) {
+	return c.do(ctx, http.MethodGet, path, nil)
+}
+
+// do is get for any method; body, when set, is sent as JSON.
+func (c *stravaPhotoClient) do(ctx context.Context, method, path string, payload []byte) ([]byte, error) {
 	for attempt := 0; ; attempt++ {
 		if err := c.wait(); err != nil {
 			return nil, err
@@ -560,11 +566,14 @@ func (c *stravaPhotoClient) get(ctx context.Context, path string) ([]byte, error
 		if err != nil {
 			return nil, fmt.Errorf("token: %w", err)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.BaseURL, "/")+path, nil)
+		req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, bytes.NewReader(payload))
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
 			return nil, err

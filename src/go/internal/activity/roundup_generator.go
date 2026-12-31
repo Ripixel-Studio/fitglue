@@ -249,65 +249,8 @@ func (s *Service) generateRoundup(ctx context.Context, userID string, periodType
 		}
 	}
 
-	// Personal records — ideally the single session that set the most PRs.
-	// PRs carry only a timestamp (no activity id), so we attribute each PR to
-	// the session whose time window contains it. When the timestamps can't
-	// disambiguate (e.g. date-only), we fall back to the period aggregate with
-	// NO link rather than guess a wrong session.
-	if len(roundup.PrsAchieved) > 0 {
-		const grace = 5 * time.Minute
-		prsBySession := make(map[string]int) // showcase_id -> attributed PRs
-		for _, pr := range roundup.PrsAchieved {
-			if pr.AchievedAt == nil {
-				continue
-			}
-			at := pr.AchievedAt.AsTime().UTC()
-			for _, e := range entries {
-				if e.StartTime == nil || e.ShowcaseId == "" {
-					continue
-				}
-				start := e.StartTime.AsTime().UTC()
-				end := start.Add(time.Duration(e.DurationSeconds)*time.Second + grace)
-				if !at.Before(start.Add(-grace)) && at.Before(end) {
-					prsBySession[e.ShowcaseId]++
-					break
-				}
-			}
-		}
-		peakShowcaseID, peakCount := "", 0
-		for id, count := range prsBySession {
-			if count > peakCount {
-				peakCount = count
-				peakShowcaseID = id
-			}
-		}
-
-		statVal := fmt.Sprintf("%d", len(roundup.PrsAchieved))
-		statUnit := "RECORDS THIS PERIOD"
-		sub := ""
-		dateLabel := ""
-		if peakCount >= 2 && peakShowcaseID != "" {
-			statVal = fmt.Sprintf("%d", peakCount)
-			statUnit = "RECORDS IN ONE SESSION"
-			sub = fmt.Sprintf("%d total PRs this period", len(roundup.PrsAchieved))
-			for _, e := range entries {
-				if e.ShowcaseId == peakShowcaseID && e.StartTime != nil {
-					dateLabel = e.StartTime.AsTime().UTC().Format("2 Jan")
-					break
-				}
-			}
-		} else {
-			peakShowcaseID = "" // aggregate across sessions — nothing single to link to
-		}
-		roundup.CalloutActivities = append(roundup.CalloutActivities, &pbactivity.ShowcaseCalloutActivity{
-			Kind:       "PERSONAL RECORDS",
-			Title:      "Records Broken",
-			StatValue:  statVal,
-			StatUnit:   statUnit,
-			Sub:        sub,
-			Date:       dateLabel,
-			ShowcaseId: peakShowcaseID,
-		})
+	if c := recordsCallout(roundup.PrsAchieved, entries); c != nil {
+		roundup.CalloutActivities = append(roundup.CalloutActivities, c)
 	}
 
 	stampRoundupStory(roundup, generateRoundupAISummary(ctx, s.logger, s.AI, roundup), time.Now())
@@ -320,6 +263,70 @@ func (s *Service) generateRoundup(ctx context.Context, userID string, periodType
 	s.siteRoundupChanged(ctx, roundup.Slug, roundup.PeriodKey)
 
 	return roundup, nil
+}
+
+// recordsCallout is the PERSONAL RECORDS callout — ideally the single session that set the most PRs.
+// PRs carry only a timestamp (no activity id), so we attribute each PR to
+// the session whose time window contains it. When the timestamps can't
+// disambiguate (e.g. date-only), we fall back to the period aggregate with
+// NO link rather than guess a wrong session.
+func recordsCallout(prs []*pbactivity.ShowcaseTopPR, entries []*pbactivity.ShowcaseProfileEntry) *pbactivity.ShowcaseCalloutActivity {
+	if len(prs) == 0 {
+		return nil
+	}
+	const grace = 5 * time.Minute
+	prsBySession := make(map[string]int) // showcase_id -> attributed PRs
+	for _, pr := range prs {
+		if pr.AchievedAt == nil {
+			continue
+		}
+		at := pr.AchievedAt.AsTime().UTC()
+		for _, e := range entries {
+			if e.StartTime == nil || e.ShowcaseId == "" {
+				continue
+			}
+			start := e.StartTime.AsTime().UTC()
+			end := start.Add(time.Duration(e.DurationSeconds)*time.Second + grace)
+			if !at.Before(start.Add(-grace)) && at.Before(end) {
+				prsBySession[e.ShowcaseId]++
+				break
+			}
+		}
+	}
+	peakShowcaseID, peakCount := "", 0
+	for id, count := range prsBySession {
+		if count > peakCount {
+			peakCount = count
+			peakShowcaseID = id
+		}
+	}
+
+	statVal := fmt.Sprintf("%d", len(prs))
+	statUnit := "RECORDS THIS PERIOD"
+	sub := ""
+	dateLabel := ""
+	if peakCount >= 2 && peakShowcaseID != "" {
+		statVal = fmt.Sprintf("%d", peakCount)
+		statUnit = "RECORDS IN ONE SESSION"
+		sub = fmt.Sprintf("%d total PRs this period", len(prs))
+		for _, e := range entries {
+			if e.ShowcaseId == peakShowcaseID && e.StartTime != nil {
+				dateLabel = e.StartTime.AsTime().UTC().Format("2 Jan")
+				break
+			}
+		}
+	} else {
+		peakShowcaseID = "" // aggregate across sessions — nothing single to link to
+	}
+	return &pbactivity.ShowcaseCalloutActivity{
+		Kind:       "PERSONAL RECORDS",
+		Title:      "Records Broken",
+		StatValue:  statVal,
+		StatUnit:   statUnit,
+		Sub:        sub,
+		Date:       dateLabel,
+		ShowcaseId: peakShowcaseID,
+	}
 }
 
 func periodKey(t pbactivity.RoundupPeriodType, start time.Time) string {

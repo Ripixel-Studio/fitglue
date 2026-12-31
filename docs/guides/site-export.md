@@ -104,6 +104,13 @@ site-export hook the service runs (with `--apply`: re-export the changed files,
 refresh `index.json`, append to the rebuild signal file `SITE_EXPORT_SIGNAL_FILE`,
 default `~/.jarvis/home/site-changed`):
 
+- `fitgluectl rebuild-strength-records [-v] [--apply]`: his lift records start on
+  1 January 2026 (`personal_records.StrengthRecordsFrom`; older machines were
+  mislabelled). It replays the live check over every session and rewrites the
+  records, each activity's records block and each roundup's records; exercises
+  and cardio/Hyrox records are untouched. Afterwards run it with `--strava
+  --apply` for Strava's descriptions, and `regen-roundup-stories --key K --force
+  --apply` for each roundup it lists.
 - `fitgluectl fix-activity --id <showcase id> --type RUN [--distance-m M]
   [--calories-kcal K] [--apply]` corrects a mislabelled activity in the data blob,
   the showcase document and the profile entry, then recomputes lifetime totals and
