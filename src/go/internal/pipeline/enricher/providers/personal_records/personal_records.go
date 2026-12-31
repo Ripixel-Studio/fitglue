@@ -7,6 +7,7 @@ import (
 	"github.com/fitglue/server/src/go/pkg/domain/user"
 	"log/slog"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/fitglue/server/src/go/internal/pipeline/enricher/providers"
@@ -281,6 +282,9 @@ func (p *PersonalRecordsProvider) checkCardioRecords(ctx context.Context, logger
 
 // checkStrengthRecords checks for strength PRs and persists them to Firestore
 func (p *PersonalRecordsProvider) checkStrengthRecords(ctx context.Context, logger *slog.Logger, activity *pbactivity.StandardizedActivity, userID string) ([]NewPRResult, error) {
+	if start := activityStart(activity); !start.IsZero() && start.Before(StrengthRecordsFrom) {
+		return nil, nil
+	}
 	var results []NewPRResult
 
 	// Group sets by normalized exercise name
@@ -332,7 +336,13 @@ func (p *PersonalRecordsProvider) checkStrengthRecords(ctx context.Context, logg
 	}
 
 	// Check each exercise for PRs
-	for exerciseName, data := range exerciseData {
+	names := make([]string, 0, len(exerciseData))
+	for name := range exerciseData {
+		names = append(names, name)
+	}
+	sort.Strings(names) // a repeat run lists them in the same order
+	for _, exerciseName := range names {
+		data := exerciseData[exerciseName]
 		// Check 1RM
 		if data.Best1RM > 0 {
 			recordType := exerciseName + string(Suffix1RM)

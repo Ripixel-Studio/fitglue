@@ -54,6 +54,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  export-site   export the showcase as static JSON for the personal site")
 	fmt.Fprintln(os.Stderr, "  fix-calories  correct stored entry calories to the source platform's figure (dry run unless --apply)")
 	fmt.Fprintln(os.Stderr, "  fix-activity  correct a showcased activity's type/distance/calories and everything derived (dry run unless --apply); --scan lists suspects")
+	fmt.Fprintln(os.Stderr, "  rebuild-strength-records  set his lift records again from 1 Jan 2026, everywhere they are stored; --strava then fixes Strava's descriptions (dry run unless --apply)")
 	fmt.Fprintln(os.Stderr, "  regen-roundup-stories  rewrite roundup stories through the Claude path as the observer (dry run unless --apply)")
 	fmt.Fprintln(os.Stderr, "  regen-activity-summaries  rewrite the site's activity AI summaries through the enricher's path (site only; dry run unless --apply)")
 	fmt.Fprintln(os.Stderr, "  classify      give every site activity its tag, race flag and reason through Haiku (site only; dry run unless --apply)")
@@ -87,6 +88,8 @@ func main() {
 		err = fixCaloriesCommand(ctx, os.Args[2:], os.Stdout, os.Stderr, connectGCP)
 	case "fix-activity":
 		err = fixActivityCommand(ctx, os.Args[2:], os.Stdout, os.Stderr)
+	case "rebuild-strength-records":
+		err = rebuildStrengthRecordsCommand(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "regen-roundup-stories":
 		err = regenStoriesCommand(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "regen-activity-summaries":
